@@ -59,6 +59,7 @@ flate2 = "1.0"
 tts-rs = { path = "crates/tts-rs", features = ["kokoro"] }
 handy-keys = "0.2.4"
 pulldown-cmark = "0.13"
+sentencex = "0.1.35"
 specta = "=2.0.0-rc.22"
 specta-typescript = "0.0.9"
 tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }

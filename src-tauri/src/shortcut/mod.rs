@@ -461,15 +461,6 @@ pub fn change_tts_speed_setting(app: AppHandle, speed: f32) -> Result<(), String
     Ok(())
 }
 
-#[tauri::command]
-#[specta::specta]
-pub fn change_tts_shorten_first_chunk_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
-    let mut settings = settings::get_settings(&app);
-    settings.tts_shorten_first_chunk = enabled;
-    settings::write_settings(&app, settings);
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

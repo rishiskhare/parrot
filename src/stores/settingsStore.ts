@@ -74,8 +74,6 @@ const settingUpdaters: {
   show_tray_icon: (value) =>
     commands.changeShowTrayIconSetting(value as boolean),
   tts_speed: (value) => commands.changeTtsSpeedSetting(value as number),
-  tts_shorten_first_chunk: (value) =>
-    commands.changeTtsShortenFirstChunkSetting(value as boolean),
 };
 
 export const useSettingsStore = create<SettingsStore>()(

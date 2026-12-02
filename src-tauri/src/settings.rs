@@ -193,8 +193,6 @@ pub struct AppSettings {
     pub show_tray_icon: bool,
     #[serde(default = "default_tts_speed")]
     pub tts_speed: f32,
-    #[serde(default = "default_tts_shorten_first_chunk")]
-    pub tts_shorten_first_chunk: bool,
 }
 
 fn default_model() -> String {
@@ -242,10 +240,6 @@ fn default_show_tray_icon() -> bool {
 
 fn default_tts_speed() -> f32 {
     1.0
-}
-
-fn default_tts_shorten_first_chunk() -> bool {
-    true
 }
 
 pub const SETTINGS_STORE_PATH: &str = "settings_store.json";
@@ -303,7 +297,6 @@ pub fn get_default_settings() -> AppSettings {
         history_retention_period: default_history_retention_period(),
         show_tray_icon: default_show_tray_icon(),
         tts_speed: default_tts_speed(),
-        tts_shorten_first_chunk: default_tts_shorten_first_chunk(),
     }
 }
 
@@ -530,11 +523,15 @@ mod tests {
         assert_eq!(parsed.model_unload_timeout, ModelUnloadTimeout::Never);
         assert_eq!(parsed.selected_model, defaults.selected_model);
         assert_eq!(parsed.tts_speed, defaults.tts_speed);
-        assert_eq!(
-            parsed.tts_shorten_first_chunk,
-            defaults.tts_shorten_first_chunk
-        );
         assert_eq!(parsed.history_limit, defaults.history_limit);
+    }
+
+    #[test]
+    fn settings_with_removed_fields_still_load() {
+        let mut stored = serde_json::to_value(get_default_settings()).unwrap();
+        stored["tts_shorten_first_chunk"] = serde_json::json!(false);
+        let (_, repaired) = parse_settings(&stored);
+        assert!(!repaired);
     }
 
     #[test]

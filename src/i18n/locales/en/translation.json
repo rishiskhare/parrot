@@ -156,10 +156,6 @@
         "title": "Speech Speed",
         "description": "Playback speed for text-to-speech output."
       },
-      "shortenFirstChunk": {
-        "title": "Fast First Response",
-        "description": "Synthesize a shorter first chunk for faster time-to-speech, then use longer chunks."
-      },
       "startHidden": {
         "label": "Start Hidden",
         "description": "Launch to system tray without opening the window."

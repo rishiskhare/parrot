@@ -8,7 +8,6 @@ import { AutostartToggle } from "../AutostartToggle";
 import { ShowTrayIcon } from "../ShowTrayIcon";
 import { HistoryRetention } from "../HistoryRetention";
 import { TtsSpeed } from "../TtsSpeed";
-import { ShortenFirstChunk } from "../ShortenFirstChunk";
 import { LogLevelSelector } from "../debug";
 import { UpdateChecksToggle } from "../UpdateChecksToggle";
 
@@ -29,7 +28,6 @@ export const AdvancedSettings: React.FC = () => {
 
       <SettingsGroup title={t("settings.advanced.groups.speech")}>
         <TtsSpeed descriptionMode="tooltip" grouped={true} />
-        <ShortenFirstChunk descriptionMode="tooltip" grouped={true} />
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.advanced.groups.history")}>
