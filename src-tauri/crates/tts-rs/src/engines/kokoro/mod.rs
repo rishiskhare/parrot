@@ -15,12 +15,12 @@
 //!
 //! ```text
 //! models/kokoro/
-//! ├── kokoro-quant-convinteger.onnx   # 8-bit quantized model (88MB, CPU-optimized)
-//! └── voices-v1.0.bin                  # Voice data archive (.npz format)
+//! ├── kokoro-v1.0.uint8.onnx   # Kokoro-82M v1.0 with 8-bit weights (170 MB)
+//! └── voices-v1.0.bin          # Voice data archive (.npz format)
 //! ```
 //!
 //! Download links:
-//! - Model: <https://github.com/taylorchu/kokoro-onnx/releases/tag/v0.2.0>
+//! - Model: `onnx/model_uint8.onnx` from <https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX>
 //! - Voices: <https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0>
 //!
 //! # Language Support
@@ -86,6 +86,6 @@ pub mod phonemizer;
 pub mod vocab;
 pub mod voices;
 
-pub use engine::{KokoroEngine, KokoroInferenceParams, KokoroModelParams};
+pub use engine::{KokoroEngine, KokoroInferenceParams};
 pub use model::KokoroError;
 pub use phonemizer::EspeakConfig;

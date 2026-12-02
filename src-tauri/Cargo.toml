@@ -51,6 +51,7 @@ enigo = "0.6.1"
 rodio = { version = "0.22.1", default-features = false, features = ["playback"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
 futures-util = "0.3"
+sha2 = "0.10.9"
 chrono = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 tar = "0.4.44"

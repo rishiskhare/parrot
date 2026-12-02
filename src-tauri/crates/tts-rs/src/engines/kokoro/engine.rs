@@ -5,20 +5,6 @@ use crate::{SynthesisEngine, SynthesisResult};
 use super::model::{KokoroError, KokoroModel, SAMPLE_RATE};
 use super::phonemizer::EspeakConfig;
 
-/// Parameters for configuring Kokoro model loading.
-#[derive(Debug, Clone, Default)]
-pub struct KokoroModelParams {
-    /// Path for caching the Level3-optimized ONNX graph.
-    ///
-    /// - First load: ORT runs Level3 optimization and serialises the result here.
-    /// - Subsequent loads: the pre-built graph is loaded at `Disable` optimization,
-    ///   skipping the expensive 5–10 s re-optimization step entirely.
-    ///
-    /// Always write to a writable location (e.g. app data dir); bundled resource
-    /// directories may be read-only.
-    pub optimized_model_cache_path: Option<PathBuf>,
-}
-
 /// Parameters for configuring a Kokoro synthesis request.
 #[derive(Debug, Clone)]
 pub struct KokoroInferenceParams {
@@ -122,14 +108,14 @@ impl Drop for KokoroEngine {
 
 impl SynthesisEngine for KokoroEngine {
     type SynthesisParams = KokoroInferenceParams;
-    type ModelParams = KokoroModelParams;
+    type ModelParams = ();
 
     fn load_model_with_params(
         &mut self,
         model_path: &Path,
-        params: Self::ModelParams,
+        _params: Self::ModelParams,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let model = KokoroModel::load(model_path, params.optimized_model_cache_path.as_deref())?;
+        let model = KokoroModel::load(model_path)?;
         self.model = Some(model);
         self.model_path = Some(model_path.to_path_buf());
         Ok(())

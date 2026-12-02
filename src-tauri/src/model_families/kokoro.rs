@@ -1,5 +1,5 @@
 use tts_rs::{
-    engines::kokoro::{KokoroEngine, KokoroInferenceParams, KokoroModelParams},
+    engines::kokoro::{KokoroEngine, KokoroInferenceParams},
     SynthesisEngine, SynthesisResult,
 };
 
@@ -49,15 +49,7 @@ impl ModelFamily for Kokoro {
     fn load(&self, ctx: &LoadContext) -> Result<Box<dyn SpeechEngine>, String> {
         let mut engine = KokoroEngine::with_espeak(ctx.espeak_bin.clone(), ctx.espeak_data.clone());
         engine
-            .load_model_with_params(
-                ctx.model_dir,
-                KokoroModelParams {
-                    optimized_model_cache_path: ctx
-                        .cache_dir
-                        .as_ref()
-                        .map(|dir| dir.join("kokoro-optimized.onnx")),
-                },
-            )
+            .load_model(ctx.model_dir)
             .map_err(|e| e.to_string())?;
         Ok(Box::new(engine))
     }

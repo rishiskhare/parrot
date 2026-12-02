@@ -256,14 +256,8 @@ impl TTSManager {
                     error: None,
                 },
             );
-            let cache_dir = model_info.as_ref().and_then(|info| {
-                let dir = model_manager.model_dir(info);
-                std::fs::create_dir_all(&dir).ok()?;
-                Some(dir)
-            });
             let load_result = model_families::family_for(&engine_type).load(&LoadContext {
                 model_dir: &model_dir,
-                cache_dir,
                 espeak_bin: espeak_ng_path.clone(),
                 espeak_data: espeak_ng_data_path.clone(),
             });

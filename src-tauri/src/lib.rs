@@ -39,7 +39,7 @@ use crate::settings::get_settings;
 /// Resolve paths to the bundled espeak-ng binary and data directory.
 ///
 /// Returns `(Option<PathBuf>, Option<PathBuf>)` — the binary path and data
-/// directory.  These are passed to `KokoroModelParams` so tts-rs can locate
+/// directory.  These are passed to `KokoroEngine::with_espeak` so tts-rs can locate
 /// espeak-ng without relying on environment variables or PATH.
 ///
 /// Best-effort: if the bundled files are missing (e.g. during `cargo test`
@@ -171,6 +171,10 @@ fn initialize_core_logic(
     app_handle.manage(model_manager.clone());
     app_handle.manage(history_manager.clone());
     app_handle.manage(speech_manager);
+
+    // Installed models keep working on their older files while newer ones download.
+    let replacements = model_manager.clone();
+    tauri::async_runtime::spawn(async move { replacements.download_replacements().await });
 
     // Note: Shortcuts are NOT initialized here.
     // The frontend is responsible for calling the `initialize_shortcuts` command

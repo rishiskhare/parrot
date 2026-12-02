@@ -105,6 +105,11 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
       "model-download-complete",
       (event) => {
         const modelId = event.payload;
+        // An update to an installed model (e.g. a newer file) doesn't change the selection.
+        const wasInstalled = useModelStore
+          .getState()
+          .models.some((m) => m.id === modelId && m.is_downloaded);
+        if (wasInstalled) return;
         setTimeout(async () => {
           try {
             setPendingModelId(modelId);

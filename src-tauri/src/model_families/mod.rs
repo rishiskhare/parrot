@@ -34,8 +34,6 @@ pub trait SpeechEngine: Send {
 
 pub struct LoadContext<'a> {
     pub model_dir: &'a Path,
-    /// Writable per-model directory for caches (e.g. optimized ONNX graphs).
-    pub cache_dir: Option<PathBuf>,
     pub espeak_bin: Option<PathBuf>,
     pub espeak_data: Option<PathBuf>,
 }
@@ -65,6 +63,8 @@ impl HfRepo<'_> {
             url: hf_file_url(self.id, path),
             filename,
             size_mb: self.size(path).map(size_mb).unwrap_or(0),
+            sha256: None,
+            replaces: Vec::new(),
         }
     }
 }

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ndarray::Array2;
 use ort::execution_providers::CPUExecutionProvider;
@@ -63,17 +63,14 @@ impl KokoroModel {
     /// Load the Kokoro model from a directory.
     ///
     /// The directory must contain:
-    /// - An `.onnx` file (preferably `kokoro-quant-convinteger.onnx`)
+    /// - An `.onnx` model file
     /// - A `voices-v1.0.bin` voice archive
     /// - Optionally a `config.json` for vocabulary (falls back to hardcoded)
-    pub fn load(
-        model_dir: &Path,
-        optimized_cache_path: Option<&Path>,
-    ) -> Result<Self, KokoroError> {
+    pub fn load(model_dir: &Path) -> Result<Self, KokoroError> {
         let onnx_path = find_onnx_file(model_dir)?;
         log::info!("Loading Kokoro model from {}", onnx_path.display());
 
-        let session = init_session(&onnx_path, optimized_cache_path)?;
+        let session = init_session(&onnx_path)?;
 
         // Detect input names at load time
         let tokens_input_name = detect_tokens_input(&session);
@@ -221,85 +218,36 @@ impl KokoroModel {
 
 /// Find the ONNX model file in the given directory.
 ///
-/// Prefers `kokoro-quant-convinteger.onnx`, then falls back to the first `.onnx` file found.
-fn find_onnx_file(model_dir: &Path) -> Result<std::path::PathBuf, KokoroError> {
-    let preferred = model_dir.join("kokoro-quant-convinteger.onnx");
-    if preferred.exists() {
-        return Ok(preferred);
-    }
-
-    // Scan for any .onnx file
+/// Skips `*-optimized.onnx` graph caches written by earlier versions. When
+/// several models are present, picks the first by file name so the choice
+/// doesn't depend on directory order.
+fn find_onnx_file(model_dir: &Path) -> Result<PathBuf, KokoroError> {
+    let mut models = Vec::new();
     for entry in std::fs::read_dir(model_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let is_graph_cache = path
+        let path = entry?.path();
+        let name = path
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with("-optimized.onnx"));
-        if path.extension().and_then(|e| e.to_str()) == Some("onnx") && !is_graph_cache {
-            log::info!("Using ONNX file: {}", path.display());
-            return Ok(path);
+            .unwrap_or_default();
+        if name.ends_with(".onnx") && !name.ends_with("-optimized.onnx") {
+            models.push(path);
         }
     }
-
-    Err(KokoroError::Io(std::io::Error::new(
-        std::io::ErrorKind::NotFound,
-        format!("No .onnx file found in {}", model_dir.display()),
-    )))
+    models.sort();
+    models.into_iter().next().ok_or_else(|| {
+        KokoroError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("No .onnx file found in {}", model_dir.display()),
+        ))
+    })
 }
 
-/// Initialize an ONNX session with optional on-disk graph caching.
-///
-/// The first time a model is loaded, ORT runs Level3 graph optimization (5–10 s)
-/// and serialises the result to `optimized_cache_path`.  Every subsequent load
-/// reads the pre-optimized file directly at `Disable` optimization level, cutting
-/// cold-start time to under one second.
-///
-/// If `optimized_cache_path` is `None` the original behaviour (always Level3) is
-/// preserved, which is useful for unit-testing or read-only deployments.
-pub(crate) fn init_session(
-    onnx_path: &Path,
-    optimized_cache_path: Option<&Path>,
-) -> Result<Session, KokoroError> {
-    let providers = vec![CPUExecutionProvider::default().build()];
-
-    // Choose load path and optimization level depending on cache state.
-    let (load_path, opt_level, write_cache) = match optimized_cache_path {
-        // Pre-optimized graph already on disk → load it directly, skip optimization.
-        Some(cache) if cache.exists() => {
-            log::info!(
-                "Loading pre-optimized Kokoro graph ({:.1} MB) from {:?} — skipping Level3",
-                cache
-                    .metadata()
-                    .map(|m| m.len() as f64 / 1_048_576.0)
-                    .unwrap_or(0.0),
-                cache
-            );
-            (cache, GraphOptimizationLevel::Disable, false)
-        }
-        // Cache path given but file does not exist yet → build + persist.
-        Some(cache) => {
-            log::info!(
-                "First load: running Level3 optimization; saving graph to {:?}",
-                cache
-            );
-            (onnx_path, GraphOptimizationLevel::Level3, true)
-        }
-        // No cache path → original behaviour.
-        None => (onnx_path, GraphOptimizationLevel::Level3, false),
-    };
-
-    let mut builder = Session::builder()?
-        .with_optimization_level(opt_level)?
-        .with_execution_providers(providers)?;
-
-    if write_cache {
-        // Serialise the optimized graph so the next launch can skip optimization.
-        let cache = optimized_cache_path.unwrap();
-        builder = builder.with_optimized_model_path(cache)?;
-    }
-
-    Ok(builder.commit_from_file(load_path)?)
+/// Creates a CPU session with ONNX Runtime's full graph optimizations.
+fn init_session(onnx_path: &Path) -> Result<Session, KokoroError> {
+    Ok(Session::builder()?
+        .with_optimization_level(GraphOptimizationLevel::Level3)?
+        .with_execution_providers([CPUExecutionProvider::default().build()])?
+        .commit_from_file(onnx_path)?)
 }
 
 /// Detect the token input name ("input_ids" or "tokens") from session inputs.
@@ -372,4 +320,40 @@ fn append_with_crossfade(dst: &mut Vec<f32>, src: &[f32], crossfade_samples: usi
     }
 
     dst.extend_from_slice(&src[overlap..]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_onnx_file_skips_graph_caches_and_picks_by_name() {
+        let dir = std::env::temp_dir().join(format!("tts-rs-find-onnx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "kokoro-optimized.onnx",
+            "voices-v1.0.bin",
+            "b.onnx",
+            "a.onnx",
+        ] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+
+        let found = find_onnx_file(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(found.unwrap().file_name().unwrap(), "a.onnx");
+    }
+
+    #[test]
+    fn find_onnx_file_errors_without_a_model() {
+        let dir = std::env::temp_dir().join(format!("tts-rs-no-onnx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("kokoro-optimized.onnx"), b"").unwrap();
+
+        let found = find_onnx_file(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(found.is_err());
+    }
 }
