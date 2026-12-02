@@ -48,7 +48,7 @@ hound = "3.5.1"
 log = "0.4.25"
 env_filter = "0.1.0"
 enigo = "0.6.1"
-rodio = "0.22.1"
+rodio = { version = "0.22.1", default-features = false, features = ["playback"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
 futures-util = "0.3"
 chrono = "0.4"
