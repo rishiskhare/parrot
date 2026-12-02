@@ -57,147 +57,10 @@ impl ShortcutAction for TestAction {
     }
 }
 
-// Speak Action — reads selected text via macOS Accessibility API and speaks it with Kokoro TTS.
+// Speak Action — copies the selected text and speaks it with Kokoro TTS.
 struct SpeakAction;
 
-/// Read the currently selected text using the macOS Accessibility API.
-/// Does not touch the clipboard. Returns `None` when nothing is selected or
-/// accessibility is unavailable.
-#[cfg(target_os = "macos")]
-fn get_selected_text() -> Option<String> {
-    use std::ffi::{c_char, c_void, CStr};
-    use std::ptr;
-
-    type Ptr = *mut c_void;
-    const UTF8: u32 = 0x0800_0100; // kCFStringEncodingUTF8
-
-    #[link(name = "ApplicationServices", kind = "framework")]
-    extern "C" {
-        fn AXUIElementCreateSystemWide() -> Ptr;
-        fn AXUIElementCopyAttributeValue(element: Ptr, attribute: Ptr, value: *mut Ptr) -> i32;
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFRelease(cf: Ptr);
-        fn CFStringCreateWithBytes(
-            alloc: *const c_void,
-            bytes: *const u8,
-            num_bytes: i64,
-            encoding: u32,
-            is_external: bool,
-        ) -> Ptr;
-        fn CFStringGetLength(s: Ptr) -> i64;
-        fn CFStringGetCString(s: Ptr, buf: *mut c_char, buf_size: i64, encoding: u32) -> bool;
-    }
-
-    unsafe fn cf_str(bytes: &[u8]) -> Ptr {
-        CFStringCreateWithBytes(ptr::null(), bytes.as_ptr(), bytes.len() as i64, UTF8, false)
-    }
-
-    unsafe fn cf_to_string(ptr: Ptr) -> Option<String> {
-        if ptr.is_null() {
-            return None;
-        }
-        let len = CFStringGetLength(ptr);
-        let buf_size = len * 4 + 1; // worst-case UTF-8 bytes + NUL
-        let mut buf = vec![0u8; buf_size as usize];
-        let ok = CFStringGetCString(ptr, buf.as_mut_ptr() as *mut c_char, buf_size, UTF8);
-        CFRelease(ptr);
-        if !ok {
-            return None;
-        }
-        CStr::from_ptr(buf.as_ptr() as *const c_char)
-            .to_str()
-            .ok()
-            .map(str::to_owned)
-    }
-
-    unsafe {
-        let system = AXUIElementCreateSystemWide();
-        if system.is_null() {
-            return None;
-        }
-
-        let focused_attr = cf_str(b"AXFocusedUIElement");
-        let mut focused: Ptr = ptr::null_mut();
-        let err = AXUIElementCopyAttributeValue(system, focused_attr, &mut focused);
-        CFRelease(focused_attr);
-        CFRelease(system);
-        if err != 0 || focused.is_null() {
-            return None;
-        }
-
-        let text_attr = cf_str(b"AXSelectedText");
-        let mut value: Ptr = ptr::null_mut();
-        let err = AXUIElementCopyAttributeValue(focused, text_attr, &mut value);
-        CFRelease(text_attr);
-        CFRelease(focused);
-        if err != 0 || value.is_null() {
-            return None;
-        }
-
-        cf_to_string(value).filter(|s| !s.trim().is_empty())
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn get_selected_text_with_fallback(app: &AppHandle) -> Option<String> {
-    // Retry AX selection reads because some apps only expose selection once the
-    // shortcut state has settled.
-    for delay_ms in [0_u64, 40, 90] {
-        if delay_ms > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-        }
-        if let Some(text) = get_selected_text() {
-            return Some(text);
-        }
-    }
-
-    // Fallback: trigger Cmd+C and read clipboard while restoring original content.
-    let clipboard = app.clipboard();
-    let previous_clipboard = clipboard.read_text().ok();
-    let restore_clipboard = |value: Option<String>| {
-        let restore_value = value.unwrap_or_default();
-        let _ = clipboard.write_text(restore_value);
-    };
-
-    // Use a sentinel so we can reliably tell whether copy actually produced text.
-    let sentinel = format!(
-        "__PARROT_SELECTION_PROBE_{}__",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .map(|d| d.as_millis())
-            .unwrap_or_default()
-    );
-    let _ = clipboard.write_text(&sentinel);
-
-    {
-        use crate::input::{send_copy_ctrl_c, EnigoState};
-        let enigo_state = app.try_state::<EnigoState>()?;
-        let mut enigo = enigo_state.0.lock().ok()?;
-        if send_copy_ctrl_c(&mut enigo).is_err() {
-            restore_clipboard(previous_clipboard);
-            return None;
-        }
-    }
-
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    let copied_text = clipboard.read_text().ok();
-
-    restore_clipboard(previous_clipboard);
-
-    let copied = copied_text?.trim().to_string();
-    if copied.is_empty() || copied == sentinel {
-        None
-    } else {
-        Some(copied)
-    }
-}
-
 /// Returns the copied text, or `None` if the copy left the probe sentinel (or nothing) behind.
-#[cfg(not(target_os = "macos"))]
 fn copied_text_from_probe(copied_text: Option<String>, sentinel: &str) -> Option<String> {
     let copied = copied_text?.trim().to_string();
     if copied.is_empty() || copied == sentinel {
@@ -210,7 +73,6 @@ fn copied_text_from_probe(copied_text: Option<String>, sentinel: &str) -> Option
 /// On Wayland, enigo's synthetic Ctrl+C only reaches XWayland windows, so native
 /// Wayland apps never copy. Fall back to the PRIMARY selection, which Wayland apps
 /// update whenever the user highlights text.
-#[cfg(not(target_os = "macos"))]
 fn prefer_copied_then_primary(
     copied: Option<String>,
     read_primary: impl FnOnce() -> Option<String>,
@@ -248,21 +110,19 @@ fn read_primary_selection() -> Option<String> {
         .ok()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(target_os = "linux"))]
 fn read_primary_selection() -> Option<String> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
 fn get_selected_text_with_fallback(app: &AppHandle) -> Option<String> {
     let copied = copy_selection_with_ctrl_c(app);
     if copied.is_none() {
-        debug!("Ctrl+C produced no selection; trying the PRIMARY selection");
+        debug!("Copy produced no selection; trying the PRIMARY selection");
     }
     prefer_copied_then_primary(copied, read_primary_selection)
 }
 
-#[cfg(not(target_os = "macos"))]
 fn copy_selection_with_ctrl_c(app: &AppHandle) -> Option<String> {
     let clipboard = app.clipboard();
     let previous_clipboard = clipboard.read_text().ok();
@@ -358,7 +218,7 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
     map
 });
 
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 mod tests {
     use super::{copied_text_from_probe, prefer_copied_then_primary};
 
