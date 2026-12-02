@@ -119,8 +119,12 @@ pub enum ModelUnloadTimeout {
 pub enum HistoryRetentionPeriod {
     Never,
     PreserveLimit,
+    // Explicit names: serde writes "days3", which specta would emit as "days_3".
+    #[serde(rename = "days3")]
     Days3,
+    #[serde(rename = "weeks2")]
     Weeks2,
+    #[serde(rename = "months3")]
     Months3,
 }
 
@@ -595,6 +599,23 @@ mod tests {
             ModelUnloadTimeout::Min5
         );
         assert!(ModelUnloadTimeout::from_setting_value("min3").is_err());
+    }
+
+    #[test]
+    fn history_retention_wire_names_match_typescript_bindings() {
+        let bindings = include_str!("../../src/bindings.ts");
+        assert!(bindings.contains(
+            r#"export type HistoryRetentionPeriod = "never" | "preserve_limit" | "days3" | "weeks2" | "months3""#
+        ));
+        for (period, wire) in [
+            (HistoryRetentionPeriod::Never, "never"),
+            (HistoryRetentionPeriod::PreserveLimit, "preserve_limit"),
+            (HistoryRetentionPeriod::Days3, "days3"),
+            (HistoryRetentionPeriod::Weeks2, "weeks2"),
+            (HistoryRetentionPeriod::Months3, "months3"),
+        ] {
+            assert_eq!(serde_json::to_value(period).unwrap(), wire);
+        }
     }
 
     fn stored_defaults() -> Value {
