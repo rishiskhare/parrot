@@ -14,7 +14,6 @@ export { ShortcutInput } from "./ShortcutInput";
 export { AppDataDirectory } from "./AppDataDirectory";
 export { ModelUnloadTimeoutSetting } from "./ModelUnloadTimeout";
 export { StartHidden } from "./StartHidden";
-export { HistoryLimit } from "./HistoryLimit";
-export { HistoryRetentionPeriodSelector } from "./HistoryRetentionPeriod";
+export { HistoryRetention } from "./HistoryRetention";
 export { AutostartToggle } from "./AutostartToggle";
 export { UpdateChecksToggle } from "./UpdateChecksToggle";

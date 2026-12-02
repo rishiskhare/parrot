@@ -6,8 +6,7 @@ import { SettingsGroup } from "../../ui/SettingsGroup";
 import { StartHidden } from "../StartHidden";
 import { AutostartToggle } from "../AutostartToggle";
 import { ShowTrayIcon } from "../ShowTrayIcon";
-import { HistoryLimit } from "../HistoryLimit";
-import { HistoryRetentionPeriodSelector } from "../HistoryRetentionPeriod";
+import { HistoryRetention } from "../HistoryRetention";
 import { TtsSpeed } from "../TtsSpeed";
 import { ShortenFirstChunk } from "../ShortenFirstChunk";
 import { LogLevelSelector } from "../debug";
@@ -34,11 +33,7 @@ export const AdvancedSettings: React.FC = () => {
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.advanced.groups.history")}>
-        <HistoryLimit descriptionMode="tooltip" grouped={true} />
-        <HistoryRetentionPeriodSelector
-          descriptionMode="tooltip"
-          grouped={true}
-        />
+        <HistoryRetention descriptionMode="tooltip" grouped={true} />
       </SettingsGroup>
     </div>
   );

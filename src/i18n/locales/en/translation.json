@@ -194,6 +194,16 @@
           "hour1": "After 1 hour",
           "sec5": "After 5 seconds (Debug)"
         }
+      },
+      "historyRetention": {
+        "title": "Keep History",
+        "description": "How much history to keep. Saved entries are always kept.",
+        "keepLast": "Last {{count}} entries",
+        "keepLast_one": "Last {{count}} entry",
+        "days3": "3 days",
+        "weeks2": "2 weeks",
+        "months3": "3 months",
+        "forever": "Forever"
       }
     },
     "history": {
@@ -219,21 +229,6 @@
       "updateChecks": {
         "label": "Check for Updates",
         "description": "Automatically check for new versions of Parrot"
-      },
-      "historyLimit": {
-        "title": "History Limit",
-        "description": "Maximum number of history entries to keep",
-        "entries": "entries"
-      },
-      "historyRetention": {
-        "title": "Auto-Delete History",
-        "description": "Automatically delete old history entries to save space",
-        "never": "Never",
-        "preserveLimit": "Keep latest {{count}}",
-        "days3": "After 3 days",
-        "weeks2": "After 2 weeks",
-        "months3": "After 3 months",
-        "placeholder": "Select retention period..."
       }
     },
     "about": {
