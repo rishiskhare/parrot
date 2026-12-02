@@ -124,7 +124,6 @@ impl KokoroModel {
         text: &str,
         voice_name: &str,
         speed: f32,
-        style_idx_override: Option<usize>,
         espeak: &EspeakConfig,
     ) -> Result<Vec<f32>, KokoroError> {
         let lang = voice_lang(voice_name);
@@ -135,9 +134,6 @@ impl KokoroModel {
             return Ok(vec![]);
         }
 
-        // Split into chunks if needed. Keep a stable style index so adjacent chunks
-        // don't change style/prosody based on chunk length.
-        let style_idx = style_idx_override.unwrap_or(ids.len());
         let estimated_samples = ids.len() * 300;
         let chunks = if ids.len() > MAX_PHONEME_LEN {
             log::debug!(
@@ -153,7 +149,10 @@ impl KokoroModel {
         let mut combined = Vec::with_capacity(estimated_samples);
 
         for chunk_ids in chunks.iter() {
-            let style = self.voice_store.get_style(voice_name, style_idx)?;
+            // Voice packs hold one style vector per phoneme count: n phonemes use row n - 1.
+            let style = self
+                .voice_store
+                .get_style(voice_name, chunk_ids.len().saturating_sub(1))?;
             let audio = self.synthesize_chunk(chunk_ids, &style, speed)?;
             if audio.is_empty() {
                 continue;

@@ -28,7 +28,6 @@ pub trait SpeechEngine: Send {
         &mut self,
         text: &str,
         voice: &str,
-        style_index: usize,
         speed: f32,
     ) -> Result<SynthesisResult, String>;
 }

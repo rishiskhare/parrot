@@ -80,7 +80,6 @@ impl SpeechEngine for KokoroEngine {
         &mut self,
         text: &str,
         voice: &str,
-        style_index: usize,
         speed: f32,
     ) -> Result<SynthesisResult, String> {
         SynthesisEngine::synthesize(
@@ -88,7 +87,6 @@ impl SpeechEngine for KokoroEngine {
             text,
             Some(KokoroInferenceParams {
                 voice: voice.to_string(),
-                style_index: Some(style_index),
                 speed,
             }),
         )

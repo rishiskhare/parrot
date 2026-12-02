@@ -287,7 +287,7 @@ impl TTSManager {
                 Ok(mut loaded) => {
                     info!("Warming up {} pipeline (espeak-ng + ORT)...", model_name);
                     let warmup_voice = loaded.default_voice();
-                    let _ = loaded.synthesize("Hello.", &warmup_voice, 0, 1.0);
+                    let _ = loaded.synthesize("Hello.", &warmup_voice, 1.0);
                     *engine.lock().unwrap() = Some(loaded);
                     *loaded_model_id.lock().unwrap() = Some(model_id.clone());
                     None
@@ -560,7 +560,6 @@ impl TTSManager {
             let chunks = Arc::new(chunks);
             let total_chunks = chunks.len();
             let total_chars: usize = chunks.iter().map(|c| c.len()).sum();
-            let shared_style_index = estimate_kokoro_style_index(chunks.as_ref());
             let resolved_language: Option<String> = if tts_settings.selected_language == "auto" {
                 tauri_plugin_os::locale().map(|l| l.replace('_', "-"))
             } else {
@@ -578,8 +577,8 @@ impl TTSManager {
             let mut buffered_seconds = 0.0_f32;
             let mut total_audio_seconds = 0.0_f32;
             debug!(
-                "TTS split into {} chunks ({} chars) (style_index={}, voice={})",
-                total_chunks, total_chars, shared_style_index, selected_voice
+                "TTS split into {} chunks ({} chars) (voice={})",
+                total_chunks, total_chars, selected_voice
             );
 
             let mut collected_samples: Vec<f32> = Vec::new();
@@ -626,7 +625,7 @@ impl TTSManager {
 
                 // Synthesize WITHOUT holding the mutex lock.
                 let synth_result = kokoro_engine
-                    .synthesize(chunk, &selected_voice, shared_style_index, tts_speed)
+                    .synthesize(chunk, &selected_voice, tts_speed)
                     .map_err(|e| format!("TTS synthesis failed: {}", e));
 
                 // Put engine back (brief lock, just a swap).
@@ -1094,14 +1093,6 @@ fn set_idle_and_cleanup_for_request(
 
 fn clear_active_request_if_owned(active_request: &Arc<AtomicU64>, request_id: u64) {
     let _ = active_request.compare_exchange(request_id, 0, Ordering::SeqCst, Ordering::SeqCst);
-}
-
-fn estimate_kokoro_style_index(chunks: &[String]) -> usize {
-    chunks
-        .iter()
-        .map(|chunk| chunk.chars().filter(|ch| !ch.is_whitespace()).count())
-        .sum::<usize>()
-        .max(1)
 }
 
 fn select_kokoro_voice_for_text(
@@ -1695,11 +1686,11 @@ fn split_breaks_numeric_connector(text: &str, idx: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        chunk_target_chars, estimate_kokoro_style_index, find_split_index,
-        infer_kokoro_thread_count_for_cpu_count, normalize_kokoro_language_code, request_is_active,
-        select_kokoro_voice_for_text, select_voice_for_language, split_into_sentences,
-        split_text_for_playback, take_engine_for_active_request, CHUNK_TARGET_CHARS,
-        FIRST_CHUNK_TARGET_CHARS, SENTENCE_JOIN_SOFT_LIMIT_CHARS,
+        chunk_target_chars, find_split_index, infer_kokoro_thread_count_for_cpu_count,
+        normalize_kokoro_language_code, request_is_active, select_kokoro_voice_for_text,
+        select_voice_for_language, split_into_sentences, split_text_for_playback,
+        take_engine_for_active_request, CHUNK_TARGET_CHARS, FIRST_CHUNK_TARGET_CHARS,
+        SENTENCE_JOIN_SOFT_LIMIT_CHARS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -1927,12 +1918,6 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
     fn kokoro_tuning_reserves_one_core_on_larger_cpu() {
         // 8 CPUs → 1 core reserved for UI/audio → 7 threads available
         assert_eq!(infer_kokoro_thread_count_for_cpu_count(8), 7);
-    }
-
-    #[test]
-    fn style_index_estimate_is_non_zero() {
-        let chunks = vec!["Hello world.".to_string(), "How are you?".to_string()];
-        assert!(estimate_kokoro_style_index(&chunks) > 0);
     }
 
     #[test]
