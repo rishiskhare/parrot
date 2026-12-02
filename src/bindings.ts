@@ -471,9 +471,6 @@ export type BindingResponse = { success: boolean; binding: ShortcutBinding | nul
 export type EngineType = "Kokoro"
 export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; title: string; text: string }
 export type HistoryRetentionPeriod = "never" | "preserve_limit" | "days3" | "weeks2" | "months3"
-/**
- * Result of changing keyboard implementation
- */
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
 /**
  * A single file that must be downloaded as part of a multi-file model.
