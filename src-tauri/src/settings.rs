@@ -234,10 +234,7 @@ pub struct AppSettings {
     pub model_unload_timeout: ModelUnloadTimeout,
     #[serde(default = "default_history_limit")]
     pub history_limit: usize,
-    #[serde(
-        default = "default_history_retention_period",
-        alias = "recording_retention_period"
-    )]
+    #[serde(default = "default_history_retention_period")]
     pub history_retention_period: HistoryRetentionPeriod,
     #[serde(default = "default_app_language")]
     pub app_language: String,
@@ -444,7 +441,7 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
         .store(SETTINGS_STORE_PATH)
         .expect("Failed to initialize store");
 
-    let mut settings = if let Some(settings_value) = store.get("settings") {
+    if let Some(settings_value) = store.get("settings") {
         serde_json::from_value::<AppSettings>(settings_value).unwrap_or_else(|_| {
             let default_settings = get_default_settings();
             store.set("settings", serde_json::to_value(&default_settings).unwrap());
@@ -454,24 +451,7 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
         let default_settings = get_default_settings();
         store.set("settings", serde_json::to_value(&default_settings).unwrap());
         default_settings
-    };
-
-    let mut dirty = false;
-
-    // Migrate old "transcribe" binding ID to "speak"
-    if settings.bindings.contains_key("transcribe") {
-        if let Some(mut binding) = settings.bindings.remove("transcribe") {
-            binding.id = "speak".to_string();
-            settings.bindings.insert("speak".to_string(), binding);
-        }
-        dirty = true;
     }
-
-    if dirty {
-        store.set("settings", serde_json::to_value(&settings).unwrap());
-    }
-
-    settings
 }
 
 pub fn write_settings(app: &AppHandle, settings: AppSettings) {
