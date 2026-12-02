@@ -84,7 +84,6 @@ pub trait ModelFamily: Sync {
 }
 
 /// Registered families, in detection priority order.
-/// Piper is disabled until it has had more testing.
 pub static FAMILIES: &[&dyn ModelFamily] = &[&kokoro::Kokoro];
 
 pub fn family_for(engine_type: &EngineType) -> &'static dyn ModelFamily {

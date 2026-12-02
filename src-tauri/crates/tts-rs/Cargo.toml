@@ -15,11 +15,9 @@ kokoro = ["dep:ort", "dep:ndarray", "dep:zip"]
 [dependencies]
 # Always required
 hound = "3.5.1"
-serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 log = "0.4.28"
 thiserror = "2.0.16"
-derive_builder = { version = "0.20.2" }
 
 # Kokoro (ONNX-based)
 ort = { version = "2.0.0-rc.10", optional = true }

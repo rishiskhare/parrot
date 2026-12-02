@@ -21,7 +21,6 @@ use tauri::{AppHandle, Emitter, Manager};
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 pub enum EngineType {
     Kokoro,
-    Piper,
 }
 
 const HF_BASE_URL: &str = "https://huggingface.co";
@@ -1110,26 +1109,35 @@ fn model_files_present(models_dir: &Path, model: &ModelInfo) -> bool {
 }
 
 fn load_cached_huggingface_models(models_dir: &Path) -> Vec<ModelInfo> {
-    let mut models = Vec::new();
-    if let Ok(json) = fs::read_to_string(models_dir.join(HF_MODELS_FILE)) {
-        match serde_json::from_str::<Vec<ModelInfo>>(&json) {
-            // Older builds flagged these as custom (local-only) models.
-            Ok(added) => models.extend(
-                added
-                    .into_iter()
-                    .filter(|m| m.engine_type != EngineType::Piper)
-                    // Hugging Face import is not offered in the UI, so only keep
-                    // models the user already has on disk.
-                    .filter(|m| model_files_present(models_dir, m))
-                    .map(|mut m| {
-                        m.is_custom = false;
-                        m
-                    }),
-            ),
-            Err(e) => warn!("Ignoring unreadable {}: {}", HF_MODELS_FILE, e),
+    let Ok(json) = fs::read_to_string(models_dir.join(HF_MODELS_FILE)) else {
+        return Vec::new();
+    };
+    let entries = match serde_json::from_str::<Vec<serde_json::Value>>(&json) {
+        Ok(entries) => entries,
+        Err(e) => {
+            warn!("Ignoring unreadable {}: {}", HF_MODELS_FILE, e);
+            return Vec::new();
         }
-    }
-    models
+    };
+    entries
+        .into_iter()
+        // Parse entries individually so an unsupported entry is skipped, not the whole file.
+        .filter_map(|entry| match serde_json::from_value::<ModelInfo>(entry) {
+            Ok(model) => Some(model),
+            Err(e) => {
+                warn!("Skipping unsupported entry in {}: {}", HF_MODELS_FILE, e);
+                None
+            }
+        })
+        // Hugging Face import is not offered in the UI, so only keep
+        // models the user already has on disk.
+        .filter(|m| model_files_present(models_dir, m))
+        // Older builds flagged these as custom (local-only) models.
+        .map(|mut m| {
+            m.is_custom = false;
+            m
+        })
+        .collect()
 }
 
 /// Accepts `owner/name` or a huggingface.co URL and returns `owner/name`.
@@ -1227,10 +1235,10 @@ mod huggingface_tests {
             &[sibling("model.onnx", 1), sibling("voices.bin", 1)],
         )
         .unwrap();
-        let mut piper = added[0].clone();
-        piper.id = "hf-me--voices--a".to_string();
-        piper.engine_type = EngineType::Piper;
-        added.push(piper);
+        // An entry for an engine this build doesn't support.
+        let mut piper = serde_json::to_value(&added[0]).unwrap();
+        piper["id"] = "hf-me--voices--a".into();
+        piper["engine_type"] = "Piper".into();
         let mut not_downloaded = added[0].clone();
         not_downloaded.id = "hf-me--gone".to_string();
         not_downloaded.filename = "gone".to_string();
@@ -1245,9 +1253,14 @@ mod huggingface_tests {
                 }
             }
         }
+        let mut entries: Vec<serde_json::Value> = added
+            .iter()
+            .map(|m| serde_json::to_value(m).unwrap())
+            .collect();
+        entries.push(piper);
         fs::write(
             dir.join(HF_MODELS_FILE),
-            serde_json::to_string(&added).unwrap(),
+            serde_json::to_string(&entries).unwrap(),
         )
         .unwrap();
         let ids: Vec<String> = load_cached_huggingface_models(&dir)

@@ -4,7 +4,6 @@ mod audio_feedback;
 pub mod audio_toolkit;
 mod cli;
 mod commands;
-mod helpers;
 mod input;
 mod managers;
 mod model_families;
@@ -363,7 +362,6 @@ pub fn run() {
         commands::history::delete_history_entry,
         commands::history::update_history_limit,
         commands::history::update_history_retention_period,
-        helpers::clamshell::is_laptop,
     ]);
 
     #[cfg(debug_assertions)] // <- Only export on non-release builds
