@@ -18,7 +18,6 @@ export const defaultSettings = {
       name: "Read Aloud Shortcut",
     },
   },
-  debug_mode: false,
   history_limit: 3,
   history_retention_period: "preserve_limit",
   log_level: "debug",

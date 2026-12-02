@@ -177,8 +177,6 @@ pub struct AppSettings {
     pub selected_kokoro_voice: Option<String>,
     #[serde(default = "default_overlay_position")]
     pub overlay_position: OverlayPosition,
-    #[serde(default = "default_debug_mode")]
-    pub debug_mode: bool,
     #[serde(default = "default_log_level")]
     pub log_level: LogLevel,
     #[serde(default)]
@@ -220,10 +218,6 @@ fn default_overlay_position() -> OverlayPosition {
     return OverlayPosition::None;
     #[cfg(not(target_os = "linux"))]
     return OverlayPosition::Bottom;
-}
-
-fn default_debug_mode() -> bool {
-    false
 }
 
 fn default_log_level() -> LogLevel {
@@ -299,7 +293,6 @@ pub fn get_default_settings() -> AppSettings {
         selected_language: "auto".to_string(),
         selected_kokoro_voice: None,
         overlay_position: default_overlay_position(),
-        debug_mode: false,
         log_level: default_log_level(),
         model_unload_timeout: ModelUnloadTimeout::Never,
         history_limit: default_history_limit(),

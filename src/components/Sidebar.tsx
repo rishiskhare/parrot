@@ -1,6 +1,6 @@
 import React from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { Cog, FlaskConical, History, Info, Cpu, Lightbulb } from "lucide-react";
+import { Cog, History, Info, Cpu, Lightbulb } from "lucide-react";
 import ParrotTextLogo from "./icons/ParrotTextLogo";
 import ParrotIcon from "./icons/ParrotIcon";
 import { useSettings } from "../hooks/useSettings";
@@ -10,7 +10,6 @@ import {
   GeneralSettings,
   AdvancedSettings,
   HistorySettings,
-  DebugSettings,
   AboutSettings,
   ModelsSettings,
 } from "./settings";
@@ -57,7 +56,6 @@ interface SectionConfig {
   labelKey: string;
   icon: React.ComponentType<IconProps>;
   component: React.ComponentType;
-  enabled: (settings: any) => boolean;
 }
 
 export const SECTIONS_CONFIG = {
@@ -65,37 +63,26 @@ export const SECTIONS_CONFIG = {
     labelKey: "sidebar.general",
     icon: ParrotIcon,
     component: GeneralSettings,
-    enabled: () => true,
   },
   models: {
     labelKey: "sidebar.models",
     icon: Cpu,
     component: ModelsSettings,
-    enabled: () => true,
   },
   advanced: {
     labelKey: "sidebar.advanced",
     icon: Cog,
     component: AdvancedSettings,
-    enabled: () => true,
   },
   history: {
     labelKey: "sidebar.history",
     icon: History,
     component: HistorySettings,
-    enabled: () => true,
-  },
-  debug: {
-    labelKey: "sidebar.debug",
-    icon: FlaskConical,
-    component: DebugSettings,
-    enabled: (settings) => settings?.debug_mode ?? false,
   },
   about: {
     labelKey: "sidebar.about",
     icon: Info,
     component: AboutSettings,
-    enabled: () => true,
   },
 } as const satisfies Record<string, SectionConfig>;
 
@@ -109,13 +96,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSectionChange,
 }) => {
   const { t } = useTranslation();
-  const { settings, getSetting } = useSettings();
+  const { getSetting } = useSettings();
   const osType = useOsType();
   const speakBinding = getSetting("bindings")?.speak?.current_binding;
 
-  const availableSections = Object.entries(SECTIONS_CONFIG)
-    .filter(([_, config]) => config.enabled(settings))
-    .map(([id, config]) => ({ id: id as SidebarSection, ...config }));
+  const availableSections = Object.entries(SECTIONS_CONFIG).map(
+    ([id, config]) => ({ id: id as SidebarSection, ...config }),
+  );
 
   return (
     <div className="flex flex-col w-40 h-full border-e border-mid-gray/20 items-center px-2">

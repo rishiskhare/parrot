@@ -4,7 +4,6 @@
     "models": "Models",
     "advanced": "Advanced",
     "history": "History",
-    "debug": "Debug",
     "about": "About"
   },
   "onboarding": {
@@ -209,7 +208,6 @@
       "deleteError": "Failed to delete entry. Please try again."
     },
     "debug": {
-      "title": "Debug",
       "logDirectory": {
         "title": "Log Directory",
         "description": "Location where log files are stored"
