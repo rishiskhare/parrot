@@ -3682,6 +3682,7 @@ dependencies = [
  "handy-keys",
  "hound",
  "log",
+ "objc2-app-kit",
  "once_cell",
  "pulldown-cmark",
  "reqwest",

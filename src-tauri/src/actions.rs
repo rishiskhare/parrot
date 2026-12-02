@@ -60,7 +60,107 @@ impl ShortcutAction for TestAction {
 // Speak Action — copies the selected text and speaks it with Kokoro TTS.
 struct SpeakAction;
 
+/// How long to wait for the app to put the copied selection on the clipboard.
+#[cfg(any(target_os = "macos", windows))]
+const COPY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The clipboard change count, which the OS increments on every clipboard write.
+#[cfg(target_os = "macos")]
+fn clipboard_change_count() -> i64 {
+    objc2_app_kit::NSPasteboard::generalPasteboard().changeCount() as i64
+}
+
+#[cfg(windows)]
+fn clipboard_change_count() -> i64 {
+    // SAFETY: takes no arguments and only reads a counter.
+    i64::from(unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() })
+}
+
+/// Calls `f` every 10 ms until it returns `Some`, or returns `None` after `timeout`.
+#[cfg(any(target_os = "macos", windows))]
+fn poll_until<T>(timeout: std::time::Duration, mut f: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Some(value) = f() {
+            return Some(value);
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn send_copy(app: &AppHandle) -> Option<()> {
+    use crate::input::{send_copy_ctrl_c, EnigoState};
+    let enigo_state = app.try_state::<EnigoState>()?;
+    let mut enigo = enigo_state.0.lock().ok()?;
+    send_copy_ctrl_c(&mut enigo).ok()
+}
+
+/// Copies the selection and reads it from the clipboard. Apps clear the
+/// clipboard before writing, so this waits for text, not just a changed count.
+/// If the copy changed the clipboard, the previous text is put back.
+#[cfg(any(target_os = "macos", windows))]
+fn copy_selection(app: &AppHandle) -> Option<String> {
+    let clipboard = app.clipboard();
+    let previous = clipboard.read_text().ok();
+    let before = clipboard_change_count();
+
+    send_copy(app)?;
+    let copied = poll_until(COPY_TIMEOUT, || {
+        if clipboard_change_count() == before {
+            return None;
+        }
+        let text = clipboard.read_text().ok()?;
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    });
+
+    if clipboard_change_count() != before {
+        if let Some(previous) = previous {
+            let _ = clipboard.write_text(previous);
+        }
+    }
+    copied
+}
+
+/// Without a clipboard change count, a sentinel written before the copy shows
+/// whether the copy replaced it.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn copy_selection(app: &AppHandle) -> Option<String> {
+    let clipboard = app.clipboard();
+    let previous_clipboard = clipboard.read_text().ok();
+    let restore_clipboard = |value: Option<String>| {
+        let restore_value = value.unwrap_or_default();
+        let _ = clipboard.write_text(restore_value);
+    };
+
+    let sentinel = format!(
+        "__PARROT_SELECTION_PROBE_{}__",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_millis())
+            .unwrap_or_default()
+    );
+    let _ = clipboard.write_text(&sentinel);
+
+    if send_copy(app).is_none() {
+        restore_clipboard(previous_clipboard);
+        return None;
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    let copied_text = clipboard.read_text().ok();
+
+    restore_clipboard(previous_clipboard);
+
+    copied_text_from_probe(copied_text, &sentinel)
+}
+
 /// Returns the copied text, or `None` if the copy left the probe sentinel (or nothing) behind.
+#[cfg(not(any(target_os = "macos", windows)))]
 fn copied_text_from_probe(copied_text: Option<String>, sentinel: &str) -> Option<String> {
     let copied = copied_text?.trim().to_string();
     if copied.is_empty() || copied == sentinel {
@@ -116,48 +216,11 @@ fn read_primary_selection() -> Option<String> {
 }
 
 fn get_selected_text_with_fallback(app: &AppHandle) -> Option<String> {
-    let copied = copy_selection_with_ctrl_c(app);
+    let copied = copy_selection(app);
     if copied.is_none() {
-        debug!("Copy produced no selection; trying the PRIMARY selection");
+        debug!("Copy produced no text");
     }
     prefer_copied_then_primary(copied, read_primary_selection)
-}
-
-fn copy_selection_with_ctrl_c(app: &AppHandle) -> Option<String> {
-    let clipboard = app.clipboard();
-    let previous_clipboard = clipboard.read_text().ok();
-    let restore_clipboard = |value: Option<String>| {
-        let restore_value = value.unwrap_or_default();
-        let _ = clipboard.write_text(restore_value);
-    };
-
-    // Use a sentinel so we can reliably tell whether copy actually produced text.
-    let sentinel = format!(
-        "__PARROT_SELECTION_PROBE_{}__",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .map(|d| d.as_millis())
-            .unwrap_or_default()
-    );
-    let _ = clipboard.write_text(&sentinel);
-
-    {
-        use crate::input::{send_copy_ctrl_c, EnigoState};
-        let enigo_state = app.try_state::<EnigoState>()?;
-        let mut enigo = enigo_state.0.lock().ok()?;
-        if send_copy_ctrl_c(&mut enigo).is_err() {
-            restore_clipboard(previous_clipboard);
-            return None;
-        }
-    }
-
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    let copied_text = clipboard.read_text().ok();
-
-    restore_clipboard(previous_clipboard);
-
-    copied_text_from_probe(copied_text, &sentinel)
 }
 
 impl ShortcutAction for SpeakAction {
@@ -220,10 +283,37 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
 
 #[cfg(test)]
 mod tests {
-    use super::{copied_text_from_probe, prefer_copied_then_primary};
+    use super::prefer_copied_then_primary;
 
     #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    fn poll_until_returns_the_first_value() {
+        use super::poll_until;
+        use std::time::Duration;
+
+        let mut calls = 0;
+        let value = poll_until(Duration::from_millis(100), || {
+            calls += 1;
+            (calls == 3).then_some("text")
+        });
+        assert_eq!(value, Some("text"));
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    fn poll_until_gives_up_after_the_timeout() {
+        use super::poll_until;
+        use std::time::Duration;
+
+        assert_eq!(poll_until(Duration::from_millis(30), || None::<()>), None);
+    }
+
+    #[test]
+    #[cfg(not(any(target_os = "macos", windows)))]
     fn probe_rejects_unchanged_sentinel_and_blank_text() {
+        use super::copied_text_from_probe;
+
         assert_eq!(
             copied_text_from_probe(Some("__probe__".into()), "__probe__"),
             None
