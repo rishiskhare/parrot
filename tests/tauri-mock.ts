@@ -1,8 +1,6 @@
 import type { Page } from "@playwright/test";
 
 export const defaultSettings = {
-  audio_feedback: false,
-  audio_feedback_volume: 1.0,
   autostart_enabled: false,
   bindings: {
     play_pause: {
@@ -33,7 +31,6 @@ export const defaultSettings = {
   selected_output_device: null,
   show_close_button: true,
   show_tray_icon: true,
-  sound_theme: "marimba",
   start_hidden: false,
   tts_shorten_first_chunk: true,
   tts_speed: 1.0,

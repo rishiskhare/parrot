@@ -175,41 +175,10 @@ impl ModelUnloadTimeout {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum SoundTheme {
-    Marimba,
-    Pop,
-    Custom,
-}
-
-impl SoundTheme {
-    fn as_str(&self) -> &'static str {
-        match self {
-            SoundTheme::Marimba => "marimba",
-            SoundTheme::Pop => "pop",
-            SoundTheme::Custom => "custom",
-        }
-    }
-
-    pub fn start_path(self) -> String {
-        format!("resources/{}_start.wav", self.as_str())
-    }
-
-    pub fn stop_path(self) -> String {
-        format!("resources/{}_stop.wav", self.as_str())
-    }
-}
-
 /* still handy for composing the initial JSON in the store ------------- */
 #[derive(Serialize, Deserialize, Debug, Clone, Type)]
 pub struct AppSettings {
     pub bindings: HashMap<String, ShortcutBinding>,
-    pub audio_feedback: bool,
-    #[serde(default = "default_audio_feedback_volume")]
-    pub audio_feedback_volume: f32,
-    #[serde(default = "default_sound_theme")]
-    pub sound_theme: SoundTheme,
     #[serde(default = "default_start_hidden")]
     pub start_hidden: bool,
     #[serde(default = "default_autostart_enabled")]
@@ -295,14 +264,6 @@ fn default_history_retention_period() -> HistoryRetentionPeriod {
     HistoryRetentionPeriod::PreserveLimit
 }
 
-fn default_audio_feedback_volume() -> f32 {
-    1.0
-}
-
-fn default_sound_theme() -> SoundTheme {
-    SoundTheme::Marimba
-}
-
 fn default_show_tray_icon() -> bool {
     true
 }
@@ -356,9 +317,6 @@ pub fn get_default_settings() -> AppSettings {
 
     AppSettings {
         bindings,
-        audio_feedback: false,
-        audio_feedback_volume: default_audio_feedback_volume(),
-        sound_theme: default_sound_theme(),
         start_hidden: default_start_hidden(),
         autostart_enabled: default_autostart_enabled(),
         update_checks_enabled: default_update_checks_enabled(),
@@ -462,6 +420,8 @@ fn merge_into_stored(stored: Option<Value>, settings: &AppSettings) -> Value {
     }
     fields.insert("bindings".to_string(), Value::Object(bindings));
     merged.extend(fields);
+    // Parrot 26.11.1 and earlier reset all settings when this field is missing.
+    merged.entry("audio_feedback").or_insert(Value::Bool(false));
     Value::Object(merged)
 }
 
@@ -596,7 +556,6 @@ mod tests {
         let defaults = get_default_settings();
         let minimal = serde_json::json!({
             "bindings": serde_json::to_value(&defaults.bindings).unwrap(),
-            "audio_feedback": false,
         });
         let parsed: AppSettings = serde_json::from_value(minimal).unwrap();
         assert_eq!(parsed.model_unload_timeout, ModelUnloadTimeout::Never);

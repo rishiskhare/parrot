@@ -14,7 +14,6 @@ use std::time::{Duration, Instant, SystemTime};
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::audio_feedback;
 use crate::managers::history::HistoryManager;
 use crate::managers::model::{EngineType, ModelManager};
 use crate::settings::{get_settings, ModelUnloadTimeout};
@@ -710,7 +709,6 @@ impl TTSManager {
                     lifecycle_state.store(TtsLifecycleState::Speaking as u8, Ordering::SeqCst);
                     show_speaking_overlay(&app_handle, chunks.first().cloned());
                     crate::shortcut::register_play_pause_shortcut(&app_handle);
-                    audio_feedback::play_sound(&app_handle, audio_feedback::SoundType::Start);
                     shared_sink.play();
 
                     // Spawn overlay text updater: sleeps through each chunk's
@@ -802,7 +800,6 @@ impl TTSManager {
                 clear_sink_if_owned_by_request(&current_sink, request_id);
                 hide_speaking_overlay(&app_handle);
                 crate::shortcut::unregister_play_pause_shortcut(&app_handle);
-                audio_feedback::play_sound(&app_handle, audio_feedback::SoundType::Stop);
                 info!(
                     "TTS playback finished in {}ms ({:.2}s audio)",
                     started_at.elapsed().as_millis(),

@@ -139,19 +139,11 @@
     },
     "sound": {
       "title": "Sound",
-      "audioFeedback": {
-        "label": "Audio Feedback",
-        "description": "Play sound when speech starts and stops"
-      },
       "outputDevice": {
         "title": "Output Device",
-        "description": "Select your preferred audio output device for feedback sounds",
+        "description": "Select the audio output device for speech",
         "placeholder": "Select output device...",
         "loading": "Loading..."
-      },
-      "volume": {
-        "title": "Volume",
-        "description": "Adjust the volume of audio feedback sounds"
       }
     },
     "advanced": {
@@ -229,10 +221,6 @@
       "updateChecks": {
         "label": "Check for Updates",
         "description": "Automatically check for new versions of Parrot"
-      },
-      "soundTheme": {
-        "label": "Sound Theme",
-        "description": "Choose a sound theme for speech start and stop feedback"
       },
       "historyLimit": {
         "title": "History Limit",
