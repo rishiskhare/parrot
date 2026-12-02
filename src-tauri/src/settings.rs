@@ -193,8 +193,6 @@ pub struct AppSettings {
     pub selected_language: String,
     #[serde(default)]
     pub selected_kokoro_voice: Option<String>,
-    #[serde(default = "default_show_close_button")]
-    pub show_close_button: bool,
     #[serde(default = "default_overlay_position")]
     pub overlay_position: OverlayPosition,
     #[serde(default = "default_debug_mode")]
@@ -242,10 +240,6 @@ fn default_overlay_position() -> OverlayPosition {
     return OverlayPosition::None;
     #[cfg(not(target_os = "linux"))]
     return OverlayPosition::Bottom;
-}
-
-fn default_show_close_button() -> bool {
-    true
 }
 
 fn default_debug_mode() -> bool {
@@ -334,7 +328,6 @@ pub fn get_default_settings() -> AppSettings {
         show_tray_icon: default_show_tray_icon(),
         tts_speed: default_tts_speed(),
         tts_shorten_first_chunk: default_tts_shorten_first_chunk(),
-        show_close_button: default_show_close_button(),
     }
 }
 

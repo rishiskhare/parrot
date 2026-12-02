@@ -302,7 +302,6 @@ pub fn run() {
         shortcut::change_overlay_position_setting,
         shortcut::change_model_unload_timeout_setting,
         shortcut::change_debug_mode_setting,
-        shortcut::change_show_close_button_setting,
         shortcut::suspend_binding,
         shortcut::resume_binding,
         shortcut::change_update_checks_setting,

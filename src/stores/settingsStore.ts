@@ -77,8 +77,6 @@ const settingUpdaters: {
   tts_speed: (value) => commands.changeTtsSpeedSetting(value as number),
   tts_shorten_first_chunk: (value) =>
     commands.changeTtsShortenFirstChunkSetting(value as boolean),
-  show_close_button: (value) =>
-    commands.changeShowCloseButtonSetting(value as boolean),
 };
 
 export const useSettingsStore = create<SettingsStore>()(

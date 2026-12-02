@@ -29,7 +29,6 @@ export const defaultSettings = {
   selected_language: "auto",
   selected_model: "kokoro",
   selected_output_device: null,
-  show_close_button: true,
   show_tray_icon: true,
   start_hidden: false,
   tts_shorten_first_chunk: true,

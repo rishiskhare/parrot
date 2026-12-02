@@ -4,7 +4,6 @@ import { ShortcutInput } from "../ShortcutInput";
 import { SettingsGroup } from "../../ui/SettingsGroup";
 import { OutputDeviceSelector } from "../OutputDeviceSelector";
 import { ModelSettingsCard } from "./ModelSettingsCard";
-import { ShowCloseButton } from "../ShowCloseButton";
 
 export const GeneralSettings: React.FC = () => {
   const { t } = useTranslation();
@@ -17,7 +16,6 @@ export const GeneralSettings: React.FC = () => {
           grouped={true}
           allowDisable={true}
         />
-        <ShowCloseButton descriptionMode="tooltip" grouped={true} />
       </SettingsGroup>
       <ModelSettingsCard />
       <SettingsGroup title={t("settings.sound.title")}>
