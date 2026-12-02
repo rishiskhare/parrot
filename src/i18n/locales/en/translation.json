@@ -27,7 +27,7 @@
       "description": "Parrot needs a couple of permissions to work properly.",
       "accessibility": {
         "title": "Accessibility Access",
-        "description": "Required to paste text into your applications."
+        "description": "Required to copy the text you select so Parrot can read it aloud."
       },
       "grant": "Grant Permission",
       "granted": "Granted",

@@ -19,7 +19,27 @@ Before you begin, ensure you have the following installed:
 
 - [Rust](https://rustup.rs/) (latest stable)
 - [Bun](https://bun.sh/) package manager
-- Platform-specific build tools (see [BUILD.md](BUILD.md))
+- The [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform
+
+On Linux, also install:
+
+```bash
+# Ubuntu/Debian
+sudo apt update
+sudo apt install build-essential libasound2-dev pkg-config libssl-dev libvulkan-dev \
+  vulkan-tools libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+  librsvg2-dev libgtk-layer-shell0 libgtk-layer-shell-dev patchelf cmake
+
+# Fedora/RHEL
+sudo dnf groupinstall "Development Tools"
+sudo dnf install alsa-lib-devel pkgconf openssl-devel vulkan-devel \
+  gtk3-devel webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel \
+  gtk-layer-shell gtk-layer-shell-devel cmake
+
+# Arch Linux
+sudo pacman -S base-devel alsa-lib pkgconf openssl vulkan-devel \
+  gtk3 webkit2gtk-4.1 libappindicator-gtk3 librsvg gtk-layer-shell cmake
+```
 
 ### Setting Up Your Development Environment
 
@@ -53,8 +73,6 @@ Before you begin, ensure you have the following installed:
 
 No model download is required for development. On first launch, Parrot prompts you to download the TTS model (~115 MB) in the app.
 
-For detailed platform-specific setup instructions, see [BUILD.md](BUILD.md).
-
 ### Understanding the Codebase
 
 Parrot follows a clean architecture pattern:
@@ -73,11 +91,9 @@ Parrot follows a clean architecture pattern:
 **Frontend (React/TypeScript - `src/`):**
 
 - `App.tsx` - Main application component
-- `components/settings/` - Settings UI (35+ components)
+- `components/settings/` - Settings UI
 - `stores/settingsStore.ts` - Zustand state management
 - `bindings.ts` - Tauri command type bindings
-
-For more details, see the Architecture section in [README.md](README.md).
 
 ## 🐛 Reporting Bugs
 
@@ -85,7 +101,7 @@ For more details, see the Architecture section in [README.md](README.md).
 
 1. **Search existing issues** at [github.com/rishiskhare/parrot/issues](https://github.com/rishiskhare/parrot/issues)
 2. **Try the latest release** to see if the issue has been fixed
-3. **Enable debug mode** (`Cmd/Ctrl+Shift+D`) to gather diagnostic information
+3. **Set Log Level to Debug** in Settings → Advanced, reproduce the issue, and find the log file under Log Directory in Settings → About
 
 ### Submitting a Bug Report
 
@@ -105,7 +121,7 @@ When creating a bug report, please include:
 - Expected behavior
 - Actual behavior
 - Screenshots or logs if applicable
-- Information from debug mode if relevant
+- Relevant lines from the log file
 
 Use the [Bug Report template](.github/ISSUE_TEMPLATE/bug_report.md) when creating an issue.
 
@@ -166,7 +182,7 @@ Community feedback is essential to keeping Parrot the best it can be for everyon
    - Test on your target platform(s)
    - Verify existing functionality still works
    - Test edge cases and error conditions
-   - Use debug mode to verify TTS and overlay behavior
+   - Check the log file to verify TTS and overlay behavior
 
 4. **Commit your changes**:
 
@@ -251,7 +267,7 @@ In your PR description, please include:
 **Manual Testing:**
 
 - Run the app in development mode: `bun run tauri dev`
-- Test your changes with debug mode enabled
+- Set Log Level to Debug and check the log file
 - Verify on multiple platforms if possible
 - Test with different output audio devices
 - Try various text inputs and voices
@@ -264,11 +280,22 @@ bun run tauri build
 
 Test the production build to ensure it works as expected.
 
+**Linting and Formatting:**
+
+```bash
+bun run lint          # ESLint
+bun run lint:fix      # ESLint with auto-fix
+bun run format        # Prettier + cargo fmt
+bun run format:check  # Check formatting without changes
+```
+
+Run these before submitting a pull request.
+
 ## 📝 Documentation Contributions
 
 Documentation improvements are highly valued! You can contribute by:
 
-- Improving README.md, BUILD.md, or this CONTRIBUTING.md
+- Improving README.md or this CONTRIBUTING.md
 - Adding code comments and doc comments
 - Creating tutorials or guides
 - Improving error messages
