@@ -238,8 +238,6 @@ pub struct AppSettings {
     pub history_limit: usize,
     #[serde(default = "default_history_retention_period")]
     pub history_retention_period: HistoryRetentionPeriod,
-    #[serde(default = "default_app_language")]
-    pub app_language: String,
     #[serde(default)]
     pub keyboard_implementation: KeyboardImplementation,
     #[serde(default = "default_show_tray_icon")]
@@ -303,12 +301,6 @@ fn default_audio_feedback_volume() -> f32 {
 
 fn default_sound_theme() -> SoundTheme {
     SoundTheme::Marimba
-}
-
-fn default_app_language() -> String {
-    tauri_plugin_os::locale()
-        .map(|l| l.replace('_', "-"))
-        .unwrap_or_else(|| "en".to_string())
 }
 
 fn default_show_tray_icon() -> bool {
@@ -380,7 +372,6 @@ pub fn get_default_settings() -> AppSettings {
         model_unload_timeout: ModelUnloadTimeout::Never,
         history_limit: default_history_limit(),
         history_retention_period: default_history_retention_period(),
-        app_language: default_app_language(),
         keyboard_implementation: KeyboardImplementation::default(),
         show_tray_icon: default_show_tray_icon(),
         tts_speed: default_tts_speed(),

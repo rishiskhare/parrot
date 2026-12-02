@@ -13,7 +13,6 @@ mod shortcut;
 mod signal_handle;
 mod text_normalization;
 mod tray;
-mod tray_i18n;
 mod utils;
 
 use tauri_specta::{collect_commands, Builder};
@@ -246,12 +245,12 @@ fn initialize_core_logic(
     app_handle.manage(tray);
 
     // Initialize tray menu with idle state
-    utils::update_tray_menu(app_handle, None);
+    utils::update_tray_menu(app_handle);
 
     // Refresh tray menu when model state changes (e.g., to update "Unload Model" enabled state)
     let app_handle_for_listener = app_handle.clone();
     app_handle.listen("model-state-changed", move |_| {
-        tray::update_tray_menu(&app_handle_for_listener, None);
+        tray::update_tray_menu(&app_handle_for_listener);
     });
 
     // Apply show_tray_icon setting
@@ -310,7 +309,6 @@ pub fn run() {
         shortcut::change_show_close_button_setting,
         shortcut::suspend_binding,
         shortcut::resume_binding,
-        shortcut::change_app_language_setting,
         shortcut::change_update_checks_setting,
         shortcut::change_keyboard_implementation_setting,
         shortcut::get_keyboard_implementation,

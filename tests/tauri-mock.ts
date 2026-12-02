@@ -1,7 +1,6 @@
 import type { Page } from "@playwright/test";
 
 export const defaultSettings = {
-  app_language: "en",
   audio_feedback: false,
   audio_feedback_volume: 1.0,
   autostart_enabled: false,

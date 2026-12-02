@@ -14,9 +14,6 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Check translation consistency
-        run: bun run check:translations
-
       - name: Check version consistency
         run: |
           PKG_VERSION=$(node -p "require('./package.json').version")

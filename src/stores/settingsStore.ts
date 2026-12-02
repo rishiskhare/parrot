@@ -81,7 +81,6 @@ const settingUpdaters: {
   debug_mode: (value) => commands.changeDebugModeSetting(value as boolean),
   history_limit: (value) => commands.updateHistoryLimit(value as number),
   log_level: (value) => commands.setLogLevel(value as any),
-  app_language: (value) => commands.changeAppLanguageSetting(value as string),
   show_tray_icon: (value) =>
     commands.changeShowTrayIconSetting(value as boolean),
   tts_speed: (value) => commands.changeTtsSpeedSetting(value as number),

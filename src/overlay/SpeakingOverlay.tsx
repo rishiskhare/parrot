@@ -5,8 +5,6 @@ import { Pause, Play } from "lucide-react";
 import { SpeakingIcon } from "../components/icons";
 import "./SpeakingOverlay.css";
 import { commands } from "@/bindings";
-import i18n, { syncLanguageFromSettings } from "@/i18n";
-import { getLanguageDirection } from "@/lib/utils/rtl";
 
 type OverlayState = "processing" | "speaking";
 
@@ -31,7 +29,6 @@ const SpeakingOverlay: React.FC = () => {
   const [animate, setAnimate] = useState(true);
   const wasVisibleRef = useRef(false);
   const overlayRef = useRef<HTMLDivElement>(null);
-  const direction = getLanguageDirection(i18n.language);
 
   // Observe the overlay element's rendered height and tell the backend to
   // resize the native window to match. This keeps the window tightly fitted
@@ -64,7 +61,6 @@ const SpeakingOverlay: React.FC = () => {
   useEffect(() => {
     const setupEventListeners = async () => {
       const unlistenShow = await listen("show-overlay", async (event) => {
-        await syncLanguageFromSettings();
         const settings = await commands.getAppSettings();
         if (settings && settings.status === "ok") {
           setShowCloseButton(settings.data.show_close_button ?? true);
@@ -151,7 +147,6 @@ const SpeakingOverlay: React.FC = () => {
   return (
     <div
       ref={overlayRef}
-      dir={direction}
       className={`speaking-overlay ${state}-state ${isVisible ? "fade-in" : ""} ${speakingPaused ? "paused" : ""} ${noTransition || !animate ? "no-transition" : ""}`}
     >
       {showCloseButton && (

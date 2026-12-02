@@ -1,11 +1,4 @@
 {
-  "tray": {
-    "settings": "Settings...",
-    "checkUpdates": "Check for Updates...",
-    "copyLastText": "Copy Last Text",
-    "unloadModel": "Unload Model",
-    "quit": "Quit"
-  },
   "sidebar": {
     "general": "General",
     "models": "Models",
@@ -336,10 +329,6 @@
   },
   "errors": {
     "loadDirectory": "Error loading directory: {{error}}"
-  },
-  "appLanguage": {
-    "title": "Application Language",
-    "description": "Change the language of the Parrot interface"
   },
   "overlay": {
     "speaking": "Speaking...",

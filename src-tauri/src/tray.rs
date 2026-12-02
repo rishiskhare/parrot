@@ -1,7 +1,6 @@
 use crate::managers::history::HistoryManager;
 use crate::managers::tts::TTSManager;
 use crate::settings;
-use crate::tray_i18n::get_tray_translations;
 use log::{error, info, warn};
 use std::sync::Arc;
 use tauri::image::Image;
@@ -60,14 +59,11 @@ pub fn change_tray_icon(app: &AppHandle) {
         .expect("failed to set icon"),
     ));
 
-    update_tray_menu(app, None);
+    update_tray_menu(app);
 }
 
-pub fn update_tray_menu(app: &AppHandle, locale: Option<&str>) {
+pub fn update_tray_menu(app: &AppHandle) {
     let settings = settings::get_settings(app);
-
-    let locale = locale.unwrap_or(&settings.app_language);
-    let strings = get_tray_translations(Some(locale.to_string()));
 
     // Platform-specific accelerators
     #[cfg(target_os = "macos")]
@@ -83,40 +79,29 @@ pub fn update_tray_menu(app: &AppHandle, locale: Option<&str>) {
     };
     let version_i = MenuItem::with_id(app, "version", &version_label, false, None::<&str>)
         .expect("failed to create version item");
-    let settings_i = MenuItem::with_id(
-        app,
-        "settings",
-        &strings.settings,
-        true,
-        settings_accelerator,
-    )
-    .expect("failed to create settings item");
+    let settings_i = MenuItem::with_id(app, "settings", "Settings...", true, settings_accelerator)
+        .expect("failed to create settings item");
     let check_updates_i = MenuItem::with_id(
         app,
         "check_updates",
-        &strings.check_updates,
+        "Check for Updates...",
         settings.update_checks_enabled,
         None::<&str>,
     )
     .expect("failed to create check updates item");
-    let copy_last_text_i = MenuItem::with_id(
-        app,
-        "copy_last_text",
-        &strings.copy_last_text,
-        true,
-        None::<&str>,
-    )
-    .expect("failed to create copy last text item");
+    let copy_last_text_i =
+        MenuItem::with_id(app, "copy_last_text", "Copy Last Text", true, None::<&str>)
+            .expect("failed to create copy last text item");
     let model_loaded = app.state::<Arc<TTSManager>>().is_model_loaded();
     let unload_model_i = MenuItem::with_id(
         app,
         "unload_model",
-        &strings.unload_model,
+        "Unload Model",
         model_loaded,
         None::<&str>,
     )
     .expect("failed to create unload model item");
-    let quit_i = MenuItem::with_id(app, "quit", &strings.quit, true, quit_accelerator)
+    let quit_i = MenuItem::with_id(app, "quit", "Quit", true, quit_accelerator)
         .expect("failed to create quit item");
     let separator = || PredefinedMenuItem::separator(app).expect("failed to create separator");
 
