@@ -30,7 +30,7 @@ Put one Kokoro-82M v1.0 ONNX model and the voice pack in the same directory, and
 | File              | Size   | Source                                                                                                                                         |
 | ----------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `*.onnx`          | 170 MB | `onnx/model_uint8.onnx` from [onnx-community/Kokoro-82M-v1.0-ONNX](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) (8-bit weights) |
-| `voices-v1.0.bin` | 27 MB  | [thewh1teagle/kokoro-onnx `model-files-v1.0`](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0)                        |
+| `voices-v1.0.bin` | 27 MB  | [thewh1teagle/kokoro-onnx `model-files-v1.0`](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0)                       |
 
 ## Usage
 
