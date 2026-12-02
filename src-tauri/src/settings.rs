@@ -124,24 +124,6 @@ pub enum HistoryRetentionPeriod {
     Months3,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum KeyboardImplementation {
-    Tauri,
-    HandyKeys,
-}
-
-impl Default for KeyboardImplementation {
-    fn default() -> Self {
-        // Default to HandyKeys on macOS and Windows. Linux uses Tauri by default
-        // (HandyKeys is disabled on Linux due to Wayland instability).
-        #[cfg(target_os = "linux")]
-        return KeyboardImplementation::Tauri;
-        #[cfg(not(target_os = "linux"))]
-        return KeyboardImplementation::HandyKeys;
-    }
-}
-
 impl ModelUnloadTimeout {
     /// Parse a UI or stored timeout value.
     ///
@@ -205,8 +187,6 @@ pub struct AppSettings {
     pub history_limit: usize,
     #[serde(default = "default_history_retention_period")]
     pub history_retention_period: HistoryRetentionPeriod,
-    #[serde(default)]
-    pub keyboard_implementation: KeyboardImplementation,
     #[serde(default = "default_show_tray_icon")]
     pub show_tray_icon: bool,
     #[serde(default = "default_tts_speed")]
@@ -324,7 +304,6 @@ pub fn get_default_settings() -> AppSettings {
         model_unload_timeout: ModelUnloadTimeout::Never,
         history_limit: default_history_limit(),
         history_retention_period: default_history_retention_period(),
-        keyboard_implementation: KeyboardImplementation::default(),
         show_tray_icon: default_show_tray_icon(),
         tts_speed: default_tts_speed(),
         tts_shorten_first_chunk: default_tts_shorten_first_chunk(),

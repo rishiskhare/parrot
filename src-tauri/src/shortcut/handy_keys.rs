@@ -516,8 +516,7 @@ pub fn unregister_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<
 #[tauri::command]
 #[specta::specta]
 pub fn start_handy_keys_recording(app: AppHandle, binding_id: String) -> Result<(), String> {
-    let settings = get_settings(&app);
-    if settings.keyboard_implementation != settings::KeyboardImplementation::HandyKeys {
+    if super::active_implementation(&app) != super::KeyboardImplementation::HandyKeys {
         return Err("handy-keys is not the active keyboard implementation".into());
     }
 
@@ -531,8 +530,7 @@ pub fn start_handy_keys_recording(app: AppHandle, binding_id: String) -> Result<
 #[tauri::command]
 #[specta::specta]
 pub fn stop_handy_keys_recording(app: AppHandle) -> Result<(), String> {
-    let settings = get_settings(&app);
-    if settings.keyboard_implementation != settings::KeyboardImplementation::HandyKeys {
+    if super::active_implementation(&app) != super::KeyboardImplementation::HandyKeys {
         return Err("handy-keys is not the active keyboard implementation".into());
     }
 

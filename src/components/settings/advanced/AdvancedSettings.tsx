@@ -10,7 +10,6 @@ import { HistoryLimit } from "../HistoryLimit";
 import { HistoryRetentionPeriodSelector } from "../HistoryRetentionPeriod";
 import { TtsSpeed } from "../TtsSpeed";
 import { ShortenFirstChunk } from "../ShortenFirstChunk";
-import { KeyboardImplementationSelector } from "../KeyboardImplementationSelector";
 
 export const AdvancedSettings: React.FC = () => {
   const { t } = useTranslation();
@@ -23,10 +22,6 @@ export const AdvancedSettings: React.FC = () => {
         <ShowTrayIcon descriptionMode="tooltip" grouped={true} />
         <ShowOverlay descriptionMode="tooltip" grouped={true} />
         <ModelUnloadTimeoutSetting descriptionMode="tooltip" grouped={true} />
-        <KeyboardImplementationSelector
-          descriptionMode="tooltip"
-          grouped={true}
-        />
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.advanced.groups.speech")}>

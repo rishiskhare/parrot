@@ -1,5 +1,5 @@
-import React from "react";
-import { useSettings } from "../../hooks/useSettings";
+import React, { useEffect, useState } from "react";
+import { commands } from "@/bindings";
 import { GlobalShortcutInput } from "./GlobalShortcutInput";
 import { HandyKeysShortcutInput } from "./HandyKeysShortcutInput";
 
@@ -12,19 +12,19 @@ interface ShortcutInputProps {
 }
 
 /**
- * Wrapper component that selects the appropriate shortcut input implementation
- * based on the keyboard_implementation setting.
- *
- * - "tauri" (default): Uses GlobalShortcutInput with JS keyboard events
- * - "handy_keys": Uses HandyKeysShortcutInput with backend key events
+ * Picks the shortcut input that matches the backend the app started with:
+ * "handy_keys" records keys in the backend, "tauri" uses JS keyboard events.
  */
 export const ShortcutInput: React.FC<ShortcutInputProps> = (props) => {
-  const { getSetting } = useSettings();
-  const keyboardImplementation = getSetting("keyboard_implementation");
+  const [implementation, setImplementation] = useState<string | null>(null);
 
-  if (keyboardImplementation === "handy_keys") {
+  useEffect(() => {
+    commands.getKeyboardImplementation().then(setImplementation);
+  }, []);
+
+  if (implementation === null) return null;
+  if (implementation === "handy_keys") {
     return <HandyKeysShortcutInput {...props} />;
   }
-
   return <GlobalShortcutInput {...props} />;
 };
