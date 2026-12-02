@@ -256,8 +256,6 @@ impl TTSManager {
                     error: None,
                 },
             );
-            let num_threads = infer_kokoro_thread_count();
-            info!("{} tuning: num_threads={}", model_name, num_threads);
             let cache_dir = model_info.as_ref().and_then(|info| {
                 let dir = model_manager.model_dir(info);
                 std::fs::create_dir_all(&dir).ok()?;
@@ -268,7 +266,6 @@ impl TTSManager {
                 cache_dir,
                 espeak_bin: espeak_ng_path.clone(),
                 espeak_data: espeak_ng_data_path.clone(),
-                num_threads,
             });
 
             let load_error = match load_result {
@@ -988,19 +985,6 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-fn infer_kokoro_thread_count() -> usize {
-    let cpu_count = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(2);
-    infer_kokoro_thread_count_for_cpu_count(cpu_count)
-}
-
-fn infer_kokoro_thread_count_for_cpu_count(cpu_count: usize) -> usize {
-    // Keep one core free on larger systems so UI/audio and background tasks remain smooth.
-    let reserved_cores = if cpu_count >= 4 { 1 } else { 0 };
-    cpu_count.saturating_sub(reserved_cores).max(1)
-}
-
 pub type TtsEngine = Box<dyn SpeechEngine>;
 
 fn engine_is_loaded(engine: &Arc<Mutex<Option<TtsEngine>>>) -> bool {
@@ -1686,11 +1670,10 @@ fn split_breaks_numeric_connector(text: &str, idx: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        chunk_target_chars, find_split_index, infer_kokoro_thread_count_for_cpu_count,
-        normalize_kokoro_language_code, request_is_active, select_kokoro_voice_for_text,
-        select_voice_for_language, split_into_sentences, split_text_for_playback,
-        take_engine_for_active_request, CHUNK_TARGET_CHARS, FIRST_CHUNK_TARGET_CHARS,
-        SENTENCE_JOIN_SOFT_LIMIT_CHARS,
+        chunk_target_chars, find_split_index, normalize_kokoro_language_code, request_is_active,
+        select_kokoro_voice_for_text, select_voice_for_language, split_into_sentences,
+        split_text_for_playback, take_engine_for_active_request, CHUNK_TARGET_CHARS,
+        FIRST_CHUNK_TARGET_CHARS, SENTENCE_JOIN_SOFT_LIMIT_CHARS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -1906,18 +1889,6 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
             let stall = simulated_playback_stall_secs(&chunks, rtf);
             assert!(stall < 0.25, "rtf={rtf}: player stalled {stall:.2}s");
         }
-    }
-
-    #[test]
-    fn kokoro_tuning_uses_all_cores_on_constrained_cpu() {
-        // 2 CPUs → no cores reserved → all 2 threads available
-        assert_eq!(infer_kokoro_thread_count_for_cpu_count(2), 2);
-    }
-
-    #[test]
-    fn kokoro_tuning_reserves_one_core_on_larger_cpu() {
-        // 8 CPUs → 1 core reserved for UI/audio → 7 threads available
-        assert_eq!(infer_kokoro_thread_count_for_cpu_count(8), 7);
     }
 
     #[test]

@@ -8,9 +8,6 @@ use super::phonemizer::EspeakConfig;
 /// Parameters for configuring Kokoro model loading.
 #[derive(Debug, Clone, Default)]
 pub struct KokoroModelParams {
-    /// Number of CPU threads to use for inference.
-    /// `None` uses the ORT default (typically all available cores).
-    pub num_threads: Option<usize>,
     /// Path for caching the Level3-optimized ONNX graph.
     ///
     /// - First load: ORT runs Level3 optimization and serialises the result here.
@@ -132,11 +129,7 @@ impl SynthesisEngine for KokoroEngine {
         model_path: &Path,
         params: Self::ModelParams,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let model = KokoroModel::load(
-            model_path,
-            params.num_threads,
-            params.optimized_model_cache_path.as_deref(),
-        )?;
+        let model = KokoroModel::load(model_path, params.optimized_model_cache_path.as_deref())?;
         self.model = Some(model);
         self.model_path = Some(model_path.to_path_buf());
         Ok(())

@@ -38,7 +38,6 @@ pub struct LoadContext<'a> {
     pub cache_dir: Option<PathBuf>,
     pub espeak_bin: Option<PathBuf>,
     pub espeak_data: Option<PathBuf>,
-    pub num_threads: usize,
 }
 
 /// File listing of a Hugging Face model repository.

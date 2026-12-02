@@ -52,7 +52,6 @@ impl ModelFamily for Kokoro {
             .load_model_with_params(
                 ctx.model_dir,
                 KokoroModelParams {
-                    num_threads: Some(ctx.num_threads),
                     optimized_model_cache_path: ctx
                         .cache_dir
                         .as_ref()

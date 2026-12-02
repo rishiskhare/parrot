@@ -68,13 +68,12 @@ impl KokoroModel {
     /// - Optionally a `config.json` for vocabulary (falls back to hardcoded)
     pub fn load(
         model_dir: &Path,
-        num_threads: Option<usize>,
         optimized_cache_path: Option<&Path>,
     ) -> Result<Self, KokoroError> {
         let onnx_path = find_onnx_file(model_dir)?;
         log::info!("Loading Kokoro model from {}", onnx_path.display());
 
-        let session = init_session(&onnx_path, num_threads, optimized_cache_path)?;
+        let session = init_session(&onnx_path, optimized_cache_path)?;
 
         // Detect input names at load time
         let tokens_input_name = detect_tokens_input(&session);
@@ -260,7 +259,6 @@ fn find_onnx_file(model_dir: &Path) -> Result<std::path::PathBuf, KokoroError> {
 /// preserved, which is useful for unit-testing or read-only deployments.
 pub(crate) fn init_session(
     onnx_path: &Path,
-    num_threads: Option<usize>,
     optimized_cache_path: Option<&Path>,
 ) -> Result<Session, KokoroError> {
     let providers = vec![CPUExecutionProvider::default().build()];
@@ -293,19 +291,12 @@ pub(crate) fn init_session(
 
     let mut builder = Session::builder()?
         .with_optimization_level(opt_level)?
-        .with_execution_providers(providers)?
-        .with_parallel_execution(true)?;
+        .with_execution_providers(providers)?;
 
     if write_cache {
         // Serialise the optimized graph so the next launch can skip optimization.
         let cache = optimized_cache_path.unwrap();
         builder = builder.with_optimized_model_path(cache)?;
-    }
-
-    if let Some(threads) = num_threads {
-        builder = builder
-            .with_intra_threads(threads)?
-            .with_inter_threads(threads)?;
     }
 
     Ok(builder.commit_from_file(load_path)?)
