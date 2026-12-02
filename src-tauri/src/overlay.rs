@@ -44,7 +44,7 @@ tauri_panel! {
 const OVERLAY_WIDTH: f64 = 572.0;
 
 // Per-state heights keep the window tightly fitted to the visible content,
-// matching the Handy pattern where the window IS the overlay.
+// so the window itself is the overlay.
 // Each height = CSS content height + 10px top padding for close-button overflow.
 const PROCESSING_HEIGHT: f64 = 46.0;
 const SPEAKING_HEIGHT: f64 = 114.0;

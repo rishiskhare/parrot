@@ -14,7 +14,7 @@ use crate::audio_toolkit::save_wav_file;
 const AUDIO_DIR_NAME: &str = "audio";
 const LEGACY_RECORDINGS_DIR_NAME: &str = "recordings";
 
-/// Database migrations for transcription history.
+/// Database migrations for speech history.
 /// Each migration is applied in order. The library tracks which migrations
 /// have been applied using SQLite's user_version pragma.
 ///
@@ -39,7 +39,7 @@ pub struct HistoryEntry {
     pub timestamp: i64,
     pub saved: bool,
     pub title: String,
-    pub transcription_text: String,
+    pub text: String,
 }
 
 pub struct HistoryManager {
@@ -191,7 +191,7 @@ impl HistoryManager {
     pub fn save_synthesis(
         &self,
         audio_samples: Vec<f32>,
-        transcription_text: String,
+        text: String,
         sample_rate: u32,
     ) -> Result<()> {
         let timestamp = Utc::now().timestamp();
@@ -206,7 +206,7 @@ impl HistoryManager {
         save_wav_file(file_path, &audio_samples, sample_rate)?;
 
         // Save to database
-        self.save_to_database(file_name, timestamp, title, transcription_text)?;
+        self.save_to_database(file_name, timestamp, title, text)?;
 
         // Clean up old entries
         self.cleanup_old_entries()?;
@@ -224,15 +224,15 @@ impl HistoryManager {
         file_name: String,
         timestamp: i64,
         title: String,
-        transcription_text: String,
+        text: String,
     ) -> Result<()> {
         let conn = self.get_connection()?;
         conn.execute(
             "INSERT INTO transcription_history (file_name, timestamp, saved, title, transcription_text) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![file_name, timestamp, false, title, transcription_text],
+            params![file_name, timestamp, false, title, text],
         )?;
 
-        debug!("Saved transcription to database");
+        debug!("Saved speech entry to database");
         Ok(())
     }
 
@@ -369,7 +369,7 @@ impl HistoryManager {
                 timestamp: row.get("timestamp")?,
                 saved: row.get("saved")?,
                 title: row.get("title")?,
-                transcription_text: row.get("transcription_text")?,
+                text: row.get("transcription_text")?,
             })
         })?;
 
@@ -402,7 +402,7 @@ impl HistoryManager {
                     timestamp: row.get("timestamp")?,
                     saved: row.get("saved")?,
                     title: row.get("title")?,
-                    transcription_text: row.get("transcription_text")?,
+                    text: row.get("transcription_text")?,
                 })
             })
             .optional()?;
@@ -460,7 +460,7 @@ impl HistoryManager {
                     timestamp: row.get("timestamp")?,
                     saved: row.get("saved")?,
                     title: row.get("title")?,
-                    transcription_text: row.get("transcription_text")?,
+                    text: row.get("transcription_text")?,
                 })
             })
             .optional()?;
@@ -505,7 +505,7 @@ impl HistoryManager {
             let local_datetime = utc_datetime.with_timezone(&Local);
             local_datetime.format("%B %e, %Y - %l:%M%p").to_string()
         } else {
-            format!("Recording {}", timestamp)
+            format!("Speech {}", timestamp)
         }
     }
 }
@@ -564,6 +564,6 @@ mod tests {
             .expect("entry exists");
 
         assert_eq!(entry.timestamp, 200);
-        assert_eq!(entry.transcription_text, "second");
+        assert_eq!(entry.text, "second");
     }
 }

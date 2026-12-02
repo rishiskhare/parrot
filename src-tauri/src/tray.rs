@@ -1,4 +1,4 @@
-use crate::managers::history::{HistoryEntry, HistoryManager};
+use crate::managers::history::HistoryManager;
 use crate::managers::tts::TTSManager;
 use crate::settings;
 use crate::tray_i18n::get_tray_translations;
@@ -106,7 +106,7 @@ pub fn update_tray_menu(app: &AppHandle, locale: Option<&str>) {
         true,
         None::<&str>,
     )
-    .expect("failed to create copy last transcript item");
+    .expect("failed to create copy last text item");
     let model_loaded = app.state::<Arc<TTSManager>>().is_model_loaded();
     let unload_model_i = MenuItem::with_id(
         app,
@@ -141,10 +141,6 @@ pub fn update_tray_menu(app: &AppHandle, locale: Option<&str>) {
     let _ = tray.set_icon_as_template(true);
 }
 
-fn last_transcript_text(entry: &HistoryEntry) -> &str {
-    &entry.transcription_text
-}
-
 pub fn set_tray_visibility(app: &AppHandle, visible: bool) {
     let tray = app.state::<TrayIcon>();
     if let Err(e) = tray.set_visible(visible) {
@@ -168,33 +164,10 @@ pub fn copy_last_text(app: &AppHandle) {
         }
     };
 
-    if let Err(err) = app.clipboard().write_text(last_transcript_text(&entry)) {
-        error!("Failed to copy last transcript to clipboard: {}", err);
+    if let Err(err) = app.clipboard().write_text(&entry.text) {
+        error!("Failed to copy last text to clipboard: {}", err);
         return;
     }
 
-    info!("Copied last transcript to clipboard via tray.");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::last_transcript_text;
-    use crate::managers::history::HistoryEntry;
-
-    fn build_entry(transcription: &str) -> HistoryEntry {
-        HistoryEntry {
-            id: 1,
-            file_name: "parrot-1.wav".to_string(),
-            timestamp: 0,
-            saved: false,
-            title: "Recording".to_string(),
-            transcription_text: transcription.to_string(),
-        }
-    }
-
-    #[test]
-    fn returns_transcript_text() {
-        let entry = build_entry("raw");
-        assert_eq!(last_transcript_text(&entry), "raw");
-    }
+    info!("Copied last text to clipboard via tray.");
 }
