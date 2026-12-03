@@ -416,6 +416,37 @@ jobs:
           }
           Write-Host "Bundled espeak-ng from: $($bin.FullName)"
 
+      # Each platform bundles a different espeak-ng build (Homebrew's latest,
+      # Ubuntu's package, the pinned Windows MSI). Fail the build if one can't
+      # read the bundled data, rather than ship an app that can't speak.
+      - name: Check bundled espeak-ng reads the bundled data
+        shell: bash
+        run: |
+          set -uo pipefail
+          BIN=src-tauri/resources/espeak-ng/espeak-ng
+          if [ -f "$BIN.exe" ]; then BIN="$BIN.exe"; fi
+          # espeak-ng silently falls back to its own data if this folder is missing.
+          if [ ! -f src-tauri/resources/espeak-ng-data/phondata ]; then
+            echo "::error::bundled espeak-ng-data is missing"
+            exit 1
+          fi
+          speak() {
+            echo "test one" | "$BIN" --ipa --tie=^ --stdin -q -v "$1" --path src-tauri/resources 2>&1
+          }
+          for lang in en-us en-gb es fr hi it ja pt-br cmn; do
+            if ! out=$(speak "$lang") || [ -z "$out" ]; then
+              echo "::error::bundled espeak-ng can't read the bundled data for $lang: $out"
+              exit 1
+            fi
+            echo "$lang: $out"
+          done
+          # German isn't bundled, so it must fail; if it works, espeak-ng read
+          # some other data folder instead of the bundled one.
+          if speak de >/dev/null; then
+            echo "::error::espeak-ng is not using the bundled data"
+            exit 1
+          fi
+
       - name: Build with Tauri
         uses: tauri-apps/tauri-action@v0
         env:

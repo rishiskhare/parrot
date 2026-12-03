@@ -8,6 +8,11 @@ edition = "2021"
 license = "MIT"
 default-run = "parrot"
 
+# tts-rs shares this lockfile, so its tests run with Parrot's pinned
+# dependencies: `cargo test --workspace`.
+[workspace]
+members = ["crates/tts-rs"]
+
 [profile.dev]
 incremental = true # Compile your binary in smaller steps.
 

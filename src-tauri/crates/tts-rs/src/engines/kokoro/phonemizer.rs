@@ -436,6 +436,8 @@ mod tests {
         assert_eq!((dir, arg.to_str()), (None, Some("espeak-ng-data")));
     }
 
+    // Builds the long path with a symlink, which needs Unix.
+    #[cfg(unix)]
     #[test]
     fn uses_bundled_data_from_a_path_longer_than_espeak_allows() {
         if !espeak_available() {
@@ -451,10 +453,7 @@ mod tests {
         std::fs::create_dir_all(&long_dir).unwrap();
         let data = long_dir.join("espeak-ng-data");
         let _ = std::fs::remove_file(&data);
-        #[cfg(unix)]
         std::os::unix::fs::symlink(&bundled, &data).unwrap();
-        #[cfg(not(unix))]
-        return;
         assert!(data.as_os_str().len() > 160);
         let espeak = EspeakConfig {
             bin_path: None,
