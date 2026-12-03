@@ -37,7 +37,41 @@ function App() {
   const hasCompletedPostOnboardingInit = useRef(false);
 
   useEffect(() => {
-    checkOnboardingStatus();
+    const checkOnboardingStatus = async () => {
+      try {
+        // Check if they have any models available
+        const result = await commands.hasAnyModelsAvailable();
+        const hasModels = result.status === "ok" && result.data;
+
+        if (hasModels) {
+          // Returning user - but check if they need to grant permissions on macOS
+          setIsReturningUser(true);
+          if (platform() === "macos") {
+            try {
+              const hasAccessibility = await checkAccessibilityPermission();
+              if (!hasAccessibility) {
+                // Missing permissions - show accessibility onboarding
+                setOnboardingStep("accessibility");
+                return;
+              }
+            } catch (e) {
+              console.warn("Failed to check permissions:", e);
+              // If we can't check, proceed to main app and let them fix it there
+            }
+          }
+          setOnboardingStep("done");
+        } else {
+          // New user - start full onboarding
+          setIsReturningUser(false);
+          setOnboardingStep("accessibility");
+        }
+      } catch (error) {
+        console.error("Failed to check onboarding status:", error);
+        setOnboardingStep("accessibility");
+      }
+    };
+
+    void checkOnboardingStatus();
   }, []);
 
   useEffect(() => {
@@ -78,40 +112,6 @@ function App() {
       });
     }
   }, [onboardingStep, refreshOutputDevices]);
-
-  const checkOnboardingStatus = async () => {
-    try {
-      // Check if they have any models available
-      const result = await commands.hasAnyModelsAvailable();
-      const hasModels = result.status === "ok" && result.data;
-
-      if (hasModels) {
-        // Returning user - but check if they need to grant permissions on macOS
-        setIsReturningUser(true);
-        if (platform() === "macos") {
-          try {
-            const hasAccessibility = await checkAccessibilityPermission();
-            if (!hasAccessibility) {
-              // Missing permissions - show accessibility onboarding
-              setOnboardingStep("accessibility");
-              return;
-            }
-          } catch (e) {
-            console.warn("Failed to check permissions:", e);
-            // If we can't check, proceed to main app and let them fix it there
-          }
-        }
-        setOnboardingStep("done");
-      } else {
-        // New user - start full onboarding
-        setIsReturningUser(false);
-        setOnboardingStep("accessibility");
-      }
-    } catch (error) {
-      console.error("Failed to check onboarding status:", error);
-      setOnboardingStep("accessibility");
-    }
-  };
 
   const handleAccessibilityComplete = () => {
     // Returning users already have models, skip to main app

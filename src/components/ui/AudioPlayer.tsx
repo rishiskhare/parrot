@@ -19,56 +19,23 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const [isLoading, setIsLoading] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement>(null);
-  const animationRef = useRef<number>();
   const dragTimeRef = useRef<number>(0);
 
-  // Use refs to avoid stale closures in animation loop
-  const isPlayingRef = useRef(false);
-  const isDraggingRef = useRef(false);
-
-  // Keep refs in sync with state
+  // Moves the playhead every frame while playing, except while the user drags it.
   useEffect(() => {
-    isPlayingRef.current = isPlaying;
-  }, [isPlaying]);
+    if (!isPlaying || isDragging) return;
 
-  useEffect(() => {
-    isDraggingRef.current = isDragging;
-  }, [isDragging]);
-
-  // Stable animation loop with no dependencies
-  const tick = useCallback(() => {
-    if (audioRef.current && !isDraggingRef.current) {
-      const time = audioRef.current.currentTime;
-      setCurrentTime(time);
-    }
-
-    if (isPlayingRef.current) {
-      animationRef.current = requestAnimationFrame(tick);
-    }
-  }, []); // Empty dependency array is key!
-
-  // Manage animation loop lifecycle
-  useEffect(() => {
-    if (isPlaying && !isDragging) {
-      // Only start if not already running
-      if (!animationRef.current) {
-        animationRef.current = requestAnimationFrame(tick);
+    let frame = 0;
+    const tick = () => {
+      if (audioRef.current) {
+        setCurrentTime(audioRef.current.currentTime);
       }
-    } else {
-      // Stop animation loop
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-        animationRef.current = undefined;
-      }
-    }
-
-    return () => {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-        animationRef.current = undefined;
-      }
+      frame = requestAnimationFrame(tick);
     };
-  }, [isPlaying, isDragging, tick]);
+    frame = requestAnimationFrame(tick);
+
+    return () => cancelAnimationFrame(frame);
+  }, [isPlaying, isDragging]);
 
   // Audio event handlers
   useEffect(() => {

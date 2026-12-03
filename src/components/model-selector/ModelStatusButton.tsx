@@ -1,13 +1,8 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 
-type ModelStatus =
-  | "ready"
-  | "loading"
-  | "downloading"
-  | "error"
-  | "unloaded"
-  | "none";
+export type ModelStatus =
+  "ready" | "loading" | "downloading" | "error" | "unloaded" | "none";
 
 interface ModelStatusButtonProps {
   status: ModelStatus;

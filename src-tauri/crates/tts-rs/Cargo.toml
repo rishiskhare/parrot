@@ -10,17 +10,25 @@ repository = "https://github.com/rishiskhare/tts-rs"
 default = []
 
 # TTS engines
-kokoro = ["dep:ort", "dep:ndarray", "dep:zip", "dep:wsola"]
+kokoro = [
+  "dep:ort",
+  "dep:ndarray",
+  "dep:zip",
+  "dep:wsola",
+  "dep:serde_json",
+  "dep:log",
+  "dep:thiserror",
+]
 
 [dependencies]
 # Always required
 hound = "3.5.1"
-serde_json = "1.0"
-log = "0.4.28"
-thiserror = "2.0.16"
 
 # Kokoro (ONNX-based)
-ort = { version = "2.0.0-rc.10", optional = true }
+ort = { version = "2.0.0-rc.15", optional = true }
 ndarray = { version = "0.17", optional = true }
-zip = { version = "2", optional = true, default-features = false, features = ["deflate"] }
+zip = { version = "9", optional = true, default-features = false, features = ["deflate"] }
 wsola = { version = "0.3", optional = true }
+serde_json = { version = "1.0", optional = true }
+log = { version = "0.4.28", optional = true }
+thiserror = { version = "2.0.16", optional = true }

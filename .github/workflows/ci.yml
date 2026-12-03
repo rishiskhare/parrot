@@ -1,6 +1,10 @@
 name: CI
 
-on: pull_request
+on:
+  pull_request:
+  # Checks main after each merge, and saves the Rust caches pull requests can reuse.
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -10,9 +14,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Fails on every lint warning, including Cargo's own (such as unused
+  # dependencies), which clippy's -D warnings doesn't cover.
+  CARGO_BUILD_WARNINGS: deny
+
 jobs:
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,6 +53,15 @@ jobs:
       - name: Run ESLint
         run: bun run lint
 
+      - name: Type check
+        run: bun run typecheck
+
+      - name: Build frontend
+        run: bunx vite build
+
+      - name: Check Tauri npm and Rust versions match
+        run: bun run check:tauri-versions
+
       - name: Check formatting
         run: bun run format:check
 
@@ -63,7 +81,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Install Playwright browsers
-        run: bunx playwright install chromium
+        run: bunx playwright install --with-deps chromium
 
       - name: Run Playwright tests
         run: bun run test:playwright
@@ -98,16 +116,53 @@ jobs:
 
       - name: Run Rust tests
         working-directory: src-tauri
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       # Lints the Linux-only code, which macOS builds never compile.
       - name: Run Clippy
         working-directory: src-tauri
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # Lints the Windows-only code, which macOS and Linux builds never compile.
-  clippy-windows:
-    runs-on: windows-latest
+      # Parrot always enables tts-rs's kokoro feature, so this also checks the
+      # library's build without it.
+      - name: Run Clippy on tts-rs without features
+        working-directory: src-tauri
+        run: cargo clippy -p tts-rs --all-targets --no-default-features --locked -- -D warnings
+
+  # Lints the workflows, including the shell in run: steps (with shellcheck).
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run actionlint
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+        with:
+          args: -color
+
+  # Security advisories, licenses and crate sources, configured in src-tauri/deny.toml.
+  cargo-deny:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: src-tauri/Cargo.toml
+
+  # Lints the Windows- and macOS-only code, which the Linux job never compiles.
+  clippy:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,4 +178,4 @@ jobs:
 
       - name: Run Clippy
         working-directory: src-tauri
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings

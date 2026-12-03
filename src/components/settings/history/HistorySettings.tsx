@@ -17,18 +17,21 @@ export const HistorySettings: React.FC = () => {
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const loadHistoryEntries = useCallback(async () => {
-    try {
-      const result = await commands.getHistoryEntries();
-      if (result.status === "ok") {
-        setHistoryEntries(result.data);
-      }
-    } catch (error) {
-      console.error("Failed to load history entries:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadHistoryEntries = useCallback(
+    () =>
+      commands
+        .getHistoryEntries()
+        .then((result) => {
+          if (result.status === "ok") {
+            setHistoryEntries(result.data);
+          }
+        })
+        .catch((error) => {
+          console.error("Failed to load history entries:", error);
+        })
+        .finally(() => setLoading(false)),
+    [],
+  );
 
   useEffect(() => {
     loadHistoryEntries();
@@ -43,7 +46,7 @@ export const HistorySettings: React.FC = () => {
       return unlisten;
     };
 
-    let unlistenPromise = setupListener();
+    const unlistenPromise = setupListener();
 
     return () => {
       unlistenPromise.then((unlisten) => {

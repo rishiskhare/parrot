@@ -8,11 +8,7 @@ import Badge from "../ui/Badge";
 import { Button } from "../ui/Button";
 
 export type ModelCardStatus =
-  | "downloadable"
-  | "downloading"
-  | "switching"
-  | "active"
-  | "available";
+  "downloadable" | "downloading" | "switching" | "active" | "available";
 
 interface ModelCardProps {
   model: ModelInfo;

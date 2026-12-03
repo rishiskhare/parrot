@@ -41,18 +41,14 @@ export const KokoroVoiceSelector: React.FC = () => {
 
   const selectedVoice = getSetting("selected_kokoro_voice") ?? null;
 
-  const loadVoices = useCallback(async () => {
-    try {
-      const result = await commands.getKokoroVoices();
-      if (result.status === "ok") {
-        setVoices(result.data);
-      } else {
-        setVoices([]);
-      }
-    } catch {
-      setVoices([]);
-    }
-  }, []);
+  const loadVoices = useCallback(
+    () =>
+      commands
+        .getKokoroVoices()
+        .then((result) => setVoices(result.status === "ok" ? result.data : []))
+        .catch(() => setVoices([])),
+    [],
+  );
 
   useEffect(() => {
     void loadVoices();

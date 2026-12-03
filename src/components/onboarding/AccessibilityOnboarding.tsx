@@ -19,7 +19,7 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
   onComplete,
 }) => {
   const { t } = useTranslation();
-  const [isMacOS, setIsMacOS] = useState<boolean | null>(null);
+  const isMacOS = platform() === "macos";
   const [accessibilityStatus, setAccessibilityStatus] =
     useState<PermissionStatus>("checking");
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -27,36 +27,29 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
   const errorCountRef = useRef<number>(0);
   const MAX_POLLING_ERRORS = 3;
 
-  // Check platform and permission status on mount
+  // Check permission status on mount
   useEffect(() => {
-    const currentPlatform = platform();
-    const isMac = currentPlatform === "macos";
-    setIsMacOS(isMac);
-
     // Skip immediately on non-macOS - no permissions needed
-    if (!isMac) {
+    if (!isMacOS) {
       onComplete();
       return;
     }
 
     // On macOS, check accessibility permission. App.tsx initializes input,
     // shortcuts and output devices once onboarding completes.
-    const checkInitial = async () => {
-      try {
-        const accessibilityGranted = await checkAccessibilityPermission();
+    checkAccessibilityPermission()
+      .then((accessibilityGranted) => {
         setAccessibilityStatus(accessibilityGranted ? "granted" : "needed");
         if (accessibilityGranted) {
           timeoutRef.current = setTimeout(() => onComplete(), 300);
         }
-      } catch (error) {
+      })
+      .catch((error) => {
         console.error("Failed to check permissions:", error);
         toast.error(t("onboarding.permissions.errors.checkFailed"));
         setAccessibilityStatus("needed");
-      }
-    };
-
-    checkInitial();
-  }, [onComplete, t]);
+      });
+  }, [isMacOS, onComplete, t]);
 
   // Polling for permission after user clicks a button
   const startPolling = useCallback(() => {
@@ -117,8 +110,8 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
     }
   };
 
-  // Still checking platform/initial permissions
-  if (isMacOS === null || accessibilityStatus === "checking") {
+  // Still checking the initial permission (or about to skip on non-macOS)
+  if (!isMacOS || accessibilityStatus === "checking") {
     return (
       <div className="h-screen w-screen flex items-center justify-center">
         <Loader2 className="w-8 h-8 animate-spin text-text/50" />

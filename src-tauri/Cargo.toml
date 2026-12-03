@@ -26,24 +26,28 @@ name = "parrot_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.7.6", features = [] }
 
+# The tauri and tauri-plugin-* versions must match the @tauri-apps npm
+# packages' major.minor; `bun run check:tauri-versions` checks this.
+# Tauri 2.13 moves to gtk 0.19, which gtk-layer-shell (Linux overlay) doesn't
+# support, so Tauri stays on 2.12 until the overlay stops using it.
 [dependencies]
-tauri = { version = "2.9.1", features = [
+tauri = { version = "2.12.7", features = [
   "protocol-asset",
   "macos-private-api",
   "tray-icon",
   'image-png',
 ] }
-tauri-plugin-log = "2.7.1"
-tauri-plugin-opener = "2.5.2"
-tauri-plugin-store = "2.4.1"
-tauri-plugin-os = "2.3.2"
-tauri-plugin-clipboard-manager = "2.3.2"
+tauri-plugin-log = "2.10.2"
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-store = "2.5.1"
+tauri-plugin-os = "2.4.0"
+tauri-plugin-clipboard-manager = "2.5.0"
 tauri-plugin-macos-permissions = "2.3.0"
-tauri-plugin-process = "2.3.1"
-rusqlite_migration = "2.3"
-tauri-plugin-fs = "2.4.4"
+tauri-plugin-process = "2.4.0"
+rusqlite_migration = "2.9"
+tauri-plugin-fs = "2.7.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 cpal = "0.17.1"
@@ -56,30 +60,26 @@ rodio = { version = "0.22.1", default-features = false, features = ["playback"] 
 reqwest = { version = "0.12", features = ["json", "stream"] }
 futures-util = "0.3"
 sha2 = "0.10.9"
-chrono = "0.4"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 tts-rs = { path = "crates/tts-rs", features = ["kokoro"] }
 pulldown-cmark = "0.13"
 sentencex = "0.1.35"
 specta = "=2.0.0-rc.22"
 specta-typescript = "0.0.9"
 tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
-tauri-plugin-dialog = "2"
+tauri-plugin-dialog = "2.8.4"
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.3"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-autostart = "2.5.1"
-tauri-plugin-global-shortcut = "2.3.1"
-tauri-plugin-single-instance = "2.3.2"
-tauri-plugin-updater = "2.9.0"
+tauri-plugin-autostart = "2.7.0"
+tauri-plugin-global-shortcut = "2.4.1"
+tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-updater = "2.14.1"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61.3", features = [
-  "Win32_Media_Audio_Endpoints",
-  "Win32_System_Com_StructuredStorage",
-  "Win32_System_Variant",
+windows = { version = "0.62.2", features = [
   "Win32_Foundation",
   "Win32_System_DataExchange",
   "Win32_UI_WindowsAndMessaging",

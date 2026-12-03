@@ -51,7 +51,7 @@
     "macOS": {
       "files": {},
       "hardenedRuntime": true,
-      "minimumSystemVersion": "10.13",
+      "minimumSystemVersion": "13.4",
       "entitlements": "Entitlements.plist"
     },
     "linux": {

@@ -24,7 +24,7 @@ Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexg
 
 ## Install
 
-Download Parrot for macOS, Windows, or Linux from the [Parrot website](https://tryparrot.vercel.app/). On first launch, Parrot downloads the speech model (~200 MB); after that it works offline.
+Download Parrot for macOS (13.4 or later, Apple Silicon), Windows, or Linux from the [Parrot website](https://tryparrot.vercel.app/). On first launch, Parrot downloads the speech model (~200 MB); after that it works offline.
 
 On macOS, Parrot asks for Accessibility permission, which it needs to copy the text you select.
 

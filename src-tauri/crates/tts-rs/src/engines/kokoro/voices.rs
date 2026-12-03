@@ -31,7 +31,12 @@ impl VoiceStore {
                 KokoroError::VoiceParse(format!("Failed to read zip entry {i}: {e}"))
             })?;
 
-            let raw_name = entry.name().to_string();
+            let raw_name = entry
+                .name()
+                .map_err(|e| {
+                    KokoroError::VoiceParse(format!("Failed to read zip entry {i} name: {e}"))
+                })?
+                .into_owned();
             // Voice name is the entry name without the .npy extension
             let voice_name = raw_name
                 .trim_end_matches('/')

@@ -27,13 +27,14 @@ interface UseSettingsReturn {
 
 export const useSettings = (): UseSettingsReturn => {
   const store = useSettingsStore();
+  const { initialize, isLoading } = store;
 
   // Initialize on first mount
   useEffect(() => {
-    if (store.isLoading) {
-      store.initialize();
+    if (isLoading) {
+      initialize();
     }
-  }, [store.initialize, store.isLoading]);
+  }, [initialize, isLoading]);
 
   return {
     settings: store.settings,

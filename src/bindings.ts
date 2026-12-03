@@ -371,7 +371,7 @@ export type AppSettings = { bindings: Partial<{ [key in string]: ShortcutBinding
 export type AudioDevice = { index: string; name: string; is_default: boolean }
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
 export type EngineType = "Kokoro"
-export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; title: string; text: string }
+export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; text: string }
 export type HistoryRetentionPeriod = "never" | "preserve_limit" | "days3" | "weeks2" | "months3"
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
 /**

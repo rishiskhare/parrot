@@ -17,8 +17,8 @@ Parrot aims to be the most forkable text-to-speech app. The goal is to create bo
 
 Before you begin, ensure you have the following installed:
 
-- [Rust](https://rustup.rs/) (latest stable)
-- [Bun](https://bun.sh/) package manager
+- [Rust](https://rustup.rs/) via rustup. The repo's `rust-toolchain.toml` pins the version, and rustup installs it on the first `cargo` command.
+- [Bun](https://bun.sh/), at the version in `package.json`'s `packageManager` field
 - The [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform
 
 On Linux, also install:
@@ -26,19 +26,19 @@ On Linux, also install:
 ```bash
 # Ubuntu/Debian
 sudo apt update
-sudo apt install build-essential libasound2-dev pkg-config libssl-dev libvulkan-dev \
-  vulkan-tools libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-  librsvg2-dev libgtk-layer-shell0 libgtk-layer-shell-dev patchelf cmake
+sudo apt install build-essential libasound2-dev pkg-config libssl-dev \
+  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+  librsvg2-dev libgtk-layer-shell0 libgtk-layer-shell-dev patchelf
 
 # Fedora/RHEL
 sudo dnf groupinstall "Development Tools"
-sudo dnf install alsa-lib-devel pkgconf openssl-devel vulkan-devel \
+sudo dnf install alsa-lib-devel pkgconf openssl-devel \
   gtk3-devel webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel \
-  gtk-layer-shell gtk-layer-shell-devel cmake
+  gtk-layer-shell gtk-layer-shell-devel
 
 # Arch Linux
-sudo pacman -S base-devel alsa-lib pkgconf openssl vulkan-devel \
-  gtk3 webkit2gtk-4.1 libappindicator-gtk3 librsvg gtk-layer-shell cmake
+sudo pacman -S base-devel alsa-lib pkgconf openssl \
+  gtk3 webkit2gtk-4.1 libappindicator-gtk3 librsvg gtk-layer-shell
 ```
 
 ### Setting Up Your Development Environment
@@ -67,11 +67,9 @@ sudo pacman -S base-devel alsa-lib pkgconf openssl vulkan-devel \
 5. **Run in development mode**:
    ```bash
    bun run tauri dev
-   # On macOS if you encounter cmake errors:
-   CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri dev
    ```
 
-No model download is required for development. On first launch, Parrot prompts you to download the TTS model (~115 MB) in the app.
+No model download is required for development. On first launch, Parrot prompts you to download the TTS model (~200 MB) in the app.
 
 ### Understanding the Codebase
 
@@ -285,11 +283,18 @@ Test the production build to ensure it works as expected.
 ```bash
 bun run lint          # ESLint
 bun run lint:fix      # ESLint with auto-fix
+bun run typecheck     # TypeScript
 bun run format        # Prettier + cargo fmt
 bun run format:check  # Check formatting without changes
+cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings
+cd src-tauri && cargo test --workspace
 ```
 
-Run these before submitting a pull request.
+Run these before submitting a pull request. CI runs them too, along with the Playwright tests and `cargo deny check` for dependency advisories and licenses.
+
+**Updating Tauri:**
+
+Tauri's npm packages (`@tauri-apps/*`) and Rust crates (`tauri`, `tauri-plugin-*`) must stay on the same major.minor version, or `tauri build` fails. Update both sides in one change and run `bun run check:tauri-versions`.
 
 ## 📝 Documentation Contributions
 

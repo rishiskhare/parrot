@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { commands } from "@/bindings";
 import { useModelStore } from "../../stores/modelStore";
-import ModelStatusButton from "./ModelStatusButton";
+import ModelStatusButton, { type ModelStatus } from "./ModelStatusButton";
 import ModelDropdown from "./ModelDropdown";
 import DownloadProgressDisplay from "./DownloadProgressDisplay";
 
@@ -11,14 +11,6 @@ interface ModelStateEvent {
   event_type: string;
   error?: string;
 }
-
-type ModelStatus =
-  | "ready"
-  | "loading"
-  | "downloading"
-  | "error"
-  | "unloaded"
-  | "none";
 
 const ModelSelector: React.FC = () => {
   const { t } = useTranslation();

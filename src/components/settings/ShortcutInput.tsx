@@ -168,6 +168,7 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
     originalBinding,
     updateBinding,
     osType,
+    t,
   ]);
 
   // Start recording a new shortcut
