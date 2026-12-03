@@ -10,7 +10,7 @@ repository = "https://github.com/rishiskhare/tts-rs"
 default = []
 
 # TTS engines
-kokoro = ["dep:ort", "dep:ndarray", "dep:zip"]
+kokoro = ["dep:ort", "dep:ndarray", "dep:zip", "dep:wsola"]
 
 [dependencies]
 # Always required
@@ -23,3 +23,4 @@ thiserror = "2.0.16"
 ort = { version = "2.0.0-rc.10", optional = true }
 ndarray = { version = "0.17", optional = true }
 zip = { version = "2", optional = true, default-features = false, features = ["deflate"] }
+wsola = { version = "0.3", optional = true }
