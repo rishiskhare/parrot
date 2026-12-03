@@ -72,10 +72,11 @@ pub fn update_tray_menu(app: &AppHandle) {
     let (settings_accelerator, quit_accelerator) = (Some("Ctrl+,"), Some("Ctrl+Q"));
 
     // Create common menu items
+    let version = &app.package_info().version;
     let version_label = if cfg!(debug_assertions) {
-        format!("Parrot v{} (Dev)", env!("CARGO_PKG_VERSION"))
+        format!("Parrot v{version} (Dev)")
     } else {
-        format!("Parrot v{}", env!("CARGO_PKG_VERSION"))
+        format!("Parrot v{version}")
     };
     let version_i = MenuItem::with_id(app, "version", &version_label, false, None::<&str>)
         .expect("failed to create version item");

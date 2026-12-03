@@ -3666,7 +3666,7 @@ dependencies = [
 
 [[package]]
 name = "parrot"
-version = "26.11.1"
+version = "0.0.0"
 dependencies = [
  "anyhow",
  "arboard",
