@@ -171,7 +171,10 @@ jobs:
           echo "APPLE_SIGNING_IDENTITY=$CERT_ID" >> "$GITHUB_ENV"
           echo "Certificate imported: $CERT_ID"
 
+      # Only signed builds get the updater key: Test Builds of a PR number run
+      # that PR's code, which must never see it.
       - name: Configure updater signing key
+        if: inputs.sign-binaries
         shell: bash
         env:
           TAURI_KEY_BASE64: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -381,8 +384,10 @@ jobs:
           releaseName: ${{ inputs.release-id && format('v{0}', steps.get-version.outputs.version) || '' }}
           releaseId: ${{ inputs.release-id }}
           assetNamePattern: ${{ steps.patch-release-name.outputs.platform }}
-          # --locked makes cargo fail instead of re-resolving if Cargo.lock is stale.
-          args: ${{ inputs.build-args }} -- --locked
+          # --locked makes cargo fail instead of re-resolving if Cargo.lock is
+          # stale. Unsigned builds have no updater key, so they skip the updater
+          # artifacts, which only releases publish.
+          args: ${{ inputs.build-args }}${{ !inputs.sign-binaries && ' -c {"bundle":{"createUpdaterArtifacts":false}}' || '' }} -- --locked
 
       - name: Upload artifacts (macOS)
         if: inputs.upload-artifacts && contains(inputs.platform, 'macos')
