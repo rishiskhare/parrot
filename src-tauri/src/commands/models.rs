@@ -14,15 +14,6 @@ pub async fn get_available_models(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_model_info(
-    model_manager: State<'_, Arc<ModelManager>>,
-    model_id: String,
-) -> Result<Option<ModelInfo>, String> {
-    Ok(model_manager.get_model_info(&model_id))
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn get_kokoro_voices(
     tts_manager: State<'_, Arc<TTSManager>>,
 ) -> Result<Vec<String>, String> {
@@ -140,26 +131,10 @@ pub async fn get_tts_model_status(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn is_model_loading(tts_manager: State<'_, Arc<TTSManager>>) -> Result<bool, String> {
-    Ok(tts_manager.is_model_loading())
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn has_any_models_available(
     model_manager: State<'_, Arc<ModelManager>>,
 ) -> Result<bool, String> {
     let models = model_manager.get_available_models();
-    Ok(models.iter().any(|m| m.is_downloaded))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn has_any_models_or_downloads(
-    model_manager: State<'_, Arc<ModelManager>>,
-) -> Result<bool, String> {
-    let models = model_manager.get_available_models();
-    // Return true if any models are downloaded OR if any downloads are in progress
     Ok(models.iter().any(|m| m.is_downloaded))
 }
 
@@ -171,17 +146,5 @@ pub async fn cancel_download(
 ) -> Result<(), String> {
     model_manager
         .cancel_download(&model_id)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn add_huggingface_model(
-    model_manager: State<'_, Arc<ModelManager>>,
-    repo: String,
-) -> Result<Vec<ModelInfo>, String> {
-    model_manager
-        .add_huggingface_model(&repo)
-        .await
         .map_err(|e| e.to_string())
 }

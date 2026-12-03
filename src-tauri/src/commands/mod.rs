@@ -3,12 +3,9 @@ pub mod history;
 pub mod models;
 
 use crate::managers::history::HistoryManager;
-use crate::managers::model::ModelManager;
-use crate::managers::tts::{TTSManager, MODEL_ID as TTS_MODEL_ID};
+use crate::managers::tts::TTSManager;
 use crate::settings::{get_settings, write_settings, AppSettings, LogLevel};
 use crate::utils::cancel_current_operation;
-use serde::Serialize;
-use specta::Type;
 use std::fs;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
@@ -181,68 +178,6 @@ pub fn initialize_shortcuts(app: AppHandle) -> Result<(), String> {
 
     log::info!("Shortcuts initialized successfully");
     Ok(())
-}
-
-#[derive(Serialize, Type)]
-pub struct ModelStatus {
-    pub model_id: String,
-    pub model_name: String,
-    pub model_description: String,
-    pub accuracy_score: f32,
-    pub speed_score: f32,
-    pub is_recommended: bool,
-    pub model_dir: String,
-    pub model_files_present: bool,
-    pub model_loaded: bool,
-}
-
-#[specta::specta]
-#[tauri::command]
-pub fn get_model_status(
-    app: AppHandle,
-    model_manager: State<'_, Arc<ModelManager>>,
-    tts_manager: State<'_, Arc<TTSManager>>,
-) -> Result<ModelStatus, String> {
-    let model_info = model_manager
-        .get_model_info(&crate::managers::tts::selected_model_id(&app))
-        .or_else(|| model_manager.get_model_info(TTS_MODEL_ID))
-        .ok_or_else(|| "TTS model not found".to_string())?;
-
-    let app_data_model_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data directory: {}", e))?
-        .join("models")
-        .join(&model_info.filename);
-    let bundled_model_dir = app
-        .path()
-        .resolve(
-            format!("models/{}", model_info.filename),
-            tauri::path::BaseDirectory::Resource,
-        )
-        .map_err(|e| format!("Failed to resolve bundled model directory: {}", e))?;
-
-    let model_files_present = app_data_model_dir.is_dir() || bundled_model_dir.is_dir();
-    let resolved_model_dir = if app_data_model_dir.is_dir() {
-        app_data_model_dir
-    } else if bundled_model_dir.is_dir() {
-        bundled_model_dir
-    } else {
-        // Prefer app-data path for setup guidance.
-        app_data_model_dir
-    };
-
-    Ok(ModelStatus {
-        model_id: model_info.id,
-        model_name: model_info.name,
-        model_description: model_info.description,
-        accuracy_score: model_info.accuracy_score,
-        speed_score: model_info.speed_score,
-        is_recommended: model_info.is_recommended,
-        model_dir: resolved_model_dir.to_string_lossy().to_string(),
-        model_files_present,
-        model_loaded: tts_manager.is_model_loaded(),
-    })
 }
 
 #[specta::specta]

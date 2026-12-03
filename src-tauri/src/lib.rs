@@ -1,6 +1,6 @@
 mod action_coordinator;
 mod actions;
-pub mod audio_toolkit;
+mod audio;
 mod commands;
 mod input;
 mod managers;
@@ -278,18 +278,6 @@ fn initialize_core_logic(
     utils::create_speaking_overlay(app_handle);
 }
 
-#[tauri::command]
-#[specta::specta]
-fn trigger_update_check(app: AppHandle) -> Result<(), String> {
-    let settings = settings::get_settings(&app);
-    if !settings.update_checks_enabled {
-        return Ok(());
-    }
-    app.emit("check-for-updates", ())
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Parse console logging directives from RUST_LOG, falling back to info-level logging
@@ -313,7 +301,6 @@ pub fn run() {
         shortcut::change_tts_speed_setting,
         shortcut::handy_keys::start_handy_keys_recording,
         shortcut::handy_keys::stop_handy_keys_recording,
-        trigger_update_check,
         commands::cancel_operation,
         commands::get_app_dir_path,
         commands::get_app_settings,
@@ -326,7 +313,6 @@ pub fn run() {
         commands::initialize_enigo,
         commands::initialize_shortcuts,
         commands::models::get_available_models,
-        commands::models::get_model_info,
         commands::models::get_kokoro_voices,
         commands::models::download_model,
         commands::models::delete_model,
@@ -334,16 +320,11 @@ pub fn run() {
         commands::models::set_active_model,
         commands::models::get_current_model,
         commands::models::get_tts_model_status,
-        commands::models::is_model_loading,
         commands::models::has_any_models_available,
-        commands::models::has_any_models_or_downloads,
-        commands::models::add_huggingface_model,
-        commands::get_model_status,
         commands::preload_tts_model,
         commands::toggle_tts_pause,
         commands::audio::get_available_output_devices,
         commands::audio::set_selected_output_device,
-        commands::audio::get_selected_output_device,
         commands::history::get_history_entries,
         commands::history::toggle_history_entry_saved,
         commands::history::get_audio_file_path,

@@ -9,7 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::audio_toolkit::save_wav_file;
+use crate::audio::save_wav_file;
 
 const AUDIO_DIR_NAME: &str = "audio";
 const LEGACY_RECORDINGS_DIR_NAME: &str = "recordings";

@@ -1,9 +1,8 @@
 use crate::managers::tts::TTSManager;
 use crate::utils::show_processing_overlay;
 use log::{debug, info};
-use once_cell::sync::Lazy;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
@@ -264,7 +263,7 @@ impl ShortcutAction for SpeakAction {
     }
 }
 
-pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::new(|| {
+pub static ACTION_MAP: LazyLock<HashMap<String, Arc<dyn ShortcutAction>>> = LazyLock::new(|| {
     let mut map = HashMap::new();
     map.insert(
         "speak".to_string(),

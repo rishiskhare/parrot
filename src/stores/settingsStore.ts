@@ -120,15 +120,10 @@ export const useSettingsStore = create<SettingsStore>()(
     // Load output devices
     refreshOutputDevices: async () => {
       try {
+        // The backend list already starts with the "Default" device.
         const result = await commands.getAvailableOutputDevices();
         if (result.status === "ok") {
-          const devicesWithDefault = [
-            DEFAULT_AUDIO_DEVICE,
-            ...result.data.filter(
-              (d) => d.name !== "Default" && d.name !== "default",
-            ),
-          ];
-          set({ outputDevices: devicesWithDefault });
+          set({ outputDevices: result.data });
         } else {
           set({ outputDevices: [DEFAULT_AUDIO_DEVICE] });
         }

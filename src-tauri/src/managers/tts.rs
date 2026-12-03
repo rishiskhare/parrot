@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
-use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager};
 use tts_rs::engines::kokoro::phonemizer::voice_lang;
 
@@ -235,9 +234,9 @@ impl TTSManager {
 
             let model_dir = match model_info
                 .as_ref()
-                .filter(|_| model_id != MODEL_ID)
-                .map(|info| Ok(model_manager.model_dir(info)))
-                .unwrap_or_else(|| resolve_kokoro_model_dir(&app_handle))
+                .map(|info| model_manager.model_dir(info))
+                .filter(|dir| dir.is_dir())
+                .ok_or_else(|| format!("{model_name} isn't downloaded"))
             {
                 Ok(dir) => dir,
                 Err(e) => {
@@ -329,10 +328,6 @@ impl TTSManager {
 
     pub fn is_model_loaded(&self) -> bool {
         engine_is_loaded(&self.engine)
-    }
-
-    pub fn is_model_loading(&self) -> bool {
-        *self.is_loading.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Returns all available Kokoro voices in sorted order.
@@ -1262,31 +1257,6 @@ pub fn selected_model_id(app_handle: &AppHandle) -> String {
     } else {
         selected
     }
-}
-
-fn resolve_kokoro_model_dir(app_handle: &AppHandle) -> std::result::Result<PathBuf, String> {
-    let app_data_candidate = app_handle
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data directory: {}", e))?
-        .join("models")
-        .join("kokoro");
-    if app_data_candidate.is_dir() {
-        return Ok(app_data_candidate);
-    }
-
-    let resource_candidate = app_handle
-        .path()
-        .resolve("models/kokoro", BaseDirectory::Resource)
-        .map_err(|e| format!("Failed to resolve app resource directory: {}", e))?;
-    if resource_candidate.is_dir() {
-        return Ok(resource_candidate);
-    }
-
-    Err(
-        "Kokoro model directory not found. Expected <AppData>/models/kokoro or bundled resources/models/kokoro."
-            .to_string(),
-    )
 }
 
 fn open_output_stream(app_handle: &AppHandle) -> std::result::Result<MixerDeviceSink, String> {

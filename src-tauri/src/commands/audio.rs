@@ -1,10 +1,10 @@
-use crate::audio_toolkit::audio::list_output_devices;
+use crate::audio::list_output_devices;
 use crate::settings::{get_settings, write_settings};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use specta::Type;
 use tauri::AppHandle;
 
-#[derive(Serialize, Deserialize, Debug, Clone, Type)]
+#[derive(Serialize, Debug, Clone, Type)]
 pub struct AudioDevice {
     pub index: String,
     pub name: String,
@@ -43,13 +43,4 @@ pub fn set_selected_output_device(app: AppHandle, device_name: String) -> Result
     };
     write_settings(&app, settings);
     Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn get_selected_output_device(app: AppHandle) -> Result<String, String> {
-    let settings = get_settings(&app);
-    Ok(settings
-        .selected_output_device
-        .unwrap_or_else(|| "default".to_string()))
 }

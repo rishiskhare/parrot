@@ -3,47 +3,14 @@ use tts_rs::{
     SynthesisEngine, SynthesisResult,
 };
 
-use super::{HfRepo, LoadContext, ModelFamily, SpeechEngine};
-use crate::managers::model::{
-    downloadable_model, file_name, kokoro_languages, EngineType, ModelInfo,
-};
+use super::{LoadContext, ModelFamily, SpeechEngine};
+use crate::managers::model::EngineType;
 
 pub struct Kokoro;
 
 impl ModelFamily for Kokoro {
     fn engine_type(&self) -> EngineType {
         EngineType::Kokoro
-    }
-
-    fn layout(&self) -> &'static str {
-        "Kokoro ONNX models (.onnx + voices*.bin)"
-    }
-
-    fn detect(&self, repo: &HfRepo) -> Vec<ModelInfo> {
-        let voices = repo.paths().find(|path| {
-            let name = file_name(path);
-            name.starts_with("voices") && name.ends_with(".bin")
-        });
-        let onnx = repo
-            .paths()
-            .filter(|path| path.ends_with(".onnx"))
-            .min_by_key(|path| repo.size(path).unwrap_or(u64::MAX));
-        let (Some(onnx), Some(voices)) = (onnx, voices) else {
-            return Vec::new();
-        };
-        vec![downloadable_model(
-            repo.slug(),
-            repo.id.rsplit('/').next().unwrap_or(repo.id).to_string(),
-            format!("Kokoro model from {}", repo.id),
-            EngineType::Kokoro,
-            kokoro_languages(),
-            vec![
-                repo.component(onnx, file_name(onnx)),
-                repo.component(voices, "voices-v1.0.bin".to_string()),
-            ],
-            (0.8, 0.85),
-            false,
-        )]
     }
 
     fn load(&self, ctx: &LoadContext) -> Result<Box<dyn SpeechEngine>, String> {

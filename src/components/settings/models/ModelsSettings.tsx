@@ -21,7 +21,6 @@ export const ModelsSettings: React.FC = () => {
     downloadingModels,
     downloadProgress,
     downloadStats,
-    extractingModels,
     loading,
     downloadModel,
     cancelDownload,
@@ -33,9 +32,6 @@ export const ModelsSettings: React.FC = () => {
   }, [models]);
 
   const getModelStatus = (modelId: string): ModelCardStatus => {
-    if (modelId in extractingModels) {
-      return "extracting";
-    }
     if (modelId in downloadingModels) {
       return "downloading";
     }
@@ -107,29 +103,23 @@ export const ModelsSettings: React.FC = () => {
     }
   };
 
-  // Split models into downloaded (including custom) and available sections
+  // Split models into downloaded and available sections
   const { downloadedModels, availableModels } = useMemo(() => {
     const downloaded: ModelInfo[] = [];
     const available: ModelInfo[] = [];
 
     for (const model of supportedModels) {
-      if (
-        model.is_custom ||
-        model.is_downloaded ||
-        model.id in downloadingModels ||
-        model.id in extractingModels
-      ) {
+      if (model.is_downloaded || model.id in downloadingModels) {
         downloaded.push(model);
       } else {
         available.push(model);
       }
     }
 
-    // Sort: active model first, then non-custom, then custom at the bottom
+    // Active model first
     downloaded.sort((a, b) => {
       if (a.id === currentModel) return -1;
       if (b.id === currentModel) return 1;
-      if (a.is_custom !== b.is_custom) return a.is_custom ? 1 : -1;
       return 0;
     });
 
@@ -137,7 +127,7 @@ export const ModelsSettings: React.FC = () => {
       downloadedModels: downloaded,
       availableModels: available,
     };
-  }, [supportedModels, downloadingModels, extractingModels, currentModel]);
+  }, [supportedModels, downloadingModels, currentModel]);
 
   if (loading) {
     return (

@@ -24,7 +24,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-once_cell = "1"
 tauri = { version = "2.9.1", features = [
   "protocol-asset",
   "macos-private-api",
@@ -54,8 +53,6 @@ futures-util = "0.3"
 sha2 = "0.10.9"
 chrono = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
-tar = "0.4.44"
-flate2 = "1.0"
 tts-rs = { path = "crates/tts-rs", features = ["kokoro"] }
 handy-keys = "0.2.4"
 pulldown-cmark = "0.13"
