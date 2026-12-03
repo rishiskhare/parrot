@@ -1,7 +1,4 @@
-//! Tauri global-shortcut implementation
-//!
-//! This module provides shortcut functionality using Tauri's built-in
-//! global-shortcut plugin.
+//! Registers shortcuts with Tauri's global-shortcut plugin.
 
 use log::{error, warn};
 use tauri::AppHandle;
@@ -35,48 +32,19 @@ pub fn init_shortcuts(app: &AppHandle) {
     }
 }
 
-/// Validate a shortcut string for the Tauri global-shortcut implementation.
-/// Tauri requires at least one non-modifier key and doesn't support the fn key.
+/// Checks that Tauri's global-shortcut plugin can register `raw`: modifiers
+/// plus exactly one main key, which rules out modifier-only and fn shortcuts.
 pub fn validate_shortcut(raw: &str) -> Result<(), String> {
     if raw.trim().is_empty() {
         return Err("Shortcut cannot be empty".into());
     }
-
-    let modifiers = [
-        "ctrl", "control", "shift", "alt", "option", "meta", "command", "cmd", "super", "win",
-        "windows",
-    ];
-
-    // Check for fn key which Tauri doesn't support
-    let parts: Vec<String> = raw.split('+').map(|p| p.trim().to_lowercase()).collect();
-    for part in &parts {
-        if part == "fn" || part == "function" {
-            return Err("The 'fn' key is not supported by Tauri global shortcuts".into());
-        }
-    }
-
-    // Check for at least one non-modifier key
-    let has_non_modifier = parts.iter().any(|part| !modifiers.contains(&part.as_str()));
-
-    if has_non_modifier {
-        Ok(())
-    } else {
-        Err("Tauri shortcuts must include a main key (letter, number, F-key, etc.) in addition to modifiers".into())
-    }
+    raw.parse::<Shortcut>()
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't read shortcut '{raw}': {e}"))
 }
 
 /// Register a shortcut using Tauri's global-shortcut plugin
 pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    // Validate for Tauri requirements
-    if let Err(e) = validate_shortcut(&binding.current_binding) {
-        warn!(
-            "register_tauri_shortcut validation error for binding '{}': {}",
-            binding.current_binding, e
-        );
-        return Err(e);
-    }
-
-    // Parse shortcut and return error if it fails
     let shortcut = match binding.current_binding.parse::<Shortcut>() {
         Ok(s) => s,
         Err(e) => {

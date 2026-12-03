@@ -54,7 +54,6 @@ sha2 = "0.10.9"
 chrono = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 tts-rs = { path = "crates/tts-rs", features = ["kokoro"] }
-handy-keys = "0.2.4"
 pulldown-cmark = "0.13"
 sentencex = "0.1.35"
 specta = "=2.0.0-rc.22"

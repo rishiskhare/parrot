@@ -1,88 +1,33 @@
-//! Keyboard shortcut management module
-//!
-//! Two backends register global shortcuts:
-//!
-//! - `tauri`: Tauri's global-shortcut plugin
-//! - `handy_keys`: the handy-keys library (low-level keyboard hooks)
-//!
-//! The backend is chosen once at startup: HandyKeys on macOS and Windows,
-//! Tauri on Linux, falling back to Tauri for the session if HandyKeys fails
-//! to start.
+//! Keyboard shortcuts, registered with Tauri's global-shortcut plugin.
 
 mod handler;
-pub mod handy_keys;
 mod tauri_impl;
 
 use log::{error, warn};
 use serde::Serialize;
 use specta::Type;
 use std::collections::HashMap;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::settings::{self, get_settings, ModelUnloadTimeout, OverlayPosition, ShortcutBinding};
 use crate::tray;
 
-// Note: Commands are accessed via shortcut::handy_keys:: in lib.rs
+use tauri_impl::{register_shortcut, unregister_shortcut, validate_shortcut};
 
-/// A global shortcut backend.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyboardImplementation {
-    Tauri,
-    HandyKeys,
-}
-
-impl Default for KeyboardImplementation {
-    fn default() -> Self {
-        // HandyKeys is disabled on Linux due to Wayland instability.
-        #[cfg(target_os = "linux")]
-        return KeyboardImplementation::Tauri;
-        #[cfg(not(target_os = "linux"))]
-        return KeyboardImplementation::HandyKeys;
-    }
-}
-
-/// The backend `init_shortcuts` started.
-struct ActiveImplementation(KeyboardImplementation);
-
-/// The backend in use, or the platform default before shortcuts are initialized.
-pub fn active_implementation(app: &AppHandle) -> KeyboardImplementation {
-    app.try_state::<ActiveImplementation>()
-        .map(|active| active.0)
-        .unwrap_or_default()
-}
-
-/// Initialize shortcuts with the platform's backend, falling back to Tauri
-/// for this session if HandyKeys fails to start.
+/// Registers the saved shortcuts with Tauri's global-shortcut plugin.
 pub fn init_shortcuts(app: &AppHandle) {
-    let mut implementation = KeyboardImplementation::default();
-
     let mut settings = settings::load_or_create_app_settings(app);
-    if reset_incompatible_bindings(&mut settings.bindings, implementation) {
+    if reset_incompatible_bindings(&mut settings.bindings) {
         settings::write_settings(app, settings);
     }
-
-    if implementation == KeyboardImplementation::HandyKeys {
-        if let Err(e) = handy_keys::init_shortcuts(app) {
-            error!("Failed to initialize handy-keys shortcuts: {}", e);
-            warn!("Falling back to Tauri global shortcuts for this session");
-            implementation = KeyboardImplementation::Tauri;
-        }
-    }
-    if implementation == KeyboardImplementation::Tauri {
-        tauri_impl::init_shortcuts(app);
-    }
-
-    app.manage(ActiveImplementation(implementation));
+    tauri_impl::init_shortcuts(app);
 }
 
-/// Resets bindings the backend can't parse to their defaults, so a shortcut
-/// recorded with the other backend doesn't silently stop working. Returns
-/// whether any binding changed.
-fn reset_incompatible_bindings(
-    bindings: &mut HashMap<String, ShortcutBinding>,
-    implementation: KeyboardImplementation,
-) -> bool {
+/// Resets saved bindings Tauri can't register, such as modifier-only or fn
+/// shortcuts recorded with the old handy-keys backend, to their defaults.
+/// Returns whether any binding changed.
+fn reset_incompatible_bindings(bindings: &mut HashMap<String, ShortcutBinding>) -> bool {
     let defaults = settings::get_default_settings().bindings;
     let mut changed = false;
     for (id, binding) in bindings.iter_mut() {
@@ -92,9 +37,7 @@ fn reset_incompatible_bindings(
         if binding.current_binding == default.current_binding {
             continue;
         }
-        if let Err(e) =
-            validate_shortcut_for_implementation(&binding.current_binding, implementation)
-        {
+        if let Err(e) = validate_shortcut(&binding.current_binding) {
             warn!(
                 "Resetting shortcut '{}' ({}) to its default: {}",
                 id, binding.current_binding, e
@@ -119,10 +62,7 @@ pub fn register_play_pause_shortcut(app: &AppHandle) {
     if play_pause_disabled(&settings) {
         return;
     }
-    match active_implementation(app) {
-        KeyboardImplementation::Tauri => tauri_impl::register_play_pause_shortcut(app),
-        KeyboardImplementation::HandyKeys => handy_keys::register_play_pause_shortcut(app),
-    }
+    tauri_impl::register_play_pause_shortcut(app);
 }
 
 /// Unregister the play/pause shortcut (called when speaking stops)
@@ -131,26 +71,7 @@ pub fn unregister_play_pause_shortcut(app: &AppHandle) {
     if play_pause_disabled(&settings) {
         return;
     }
-    match active_implementation(app) {
-        KeyboardImplementation::Tauri => tauri_impl::unregister_play_pause_shortcut(app),
-        KeyboardImplementation::HandyKeys => handy_keys::unregister_play_pause_shortcut(app),
-    }
-}
-
-/// Register a shortcut using the appropriate implementation
-pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    match active_implementation(app) {
-        KeyboardImplementation::Tauri => tauri_impl::register_shortcut(app, binding),
-        KeyboardImplementation::HandyKeys => handy_keys::register_shortcut(app, binding),
-    }
-}
-
-/// Unregister a shortcut using the appropriate implementation
-pub fn unregister_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    match active_implementation(app) {
-        KeyboardImplementation::Tauri => tauri_impl::unregister_shortcut(app, binding),
-        KeyboardImplementation::HandyKeys => handy_keys::unregister_shortcut(app, binding),
-    }
+    tauri_impl::unregister_play_pause_shortcut(app);
 }
 
 // ============================================================================
@@ -226,8 +147,7 @@ pub fn change_binding(
         error!("change_binding error: {}", error_msg);
     }
 
-    // Validate the new shortcut for the current keyboard implementation
-    if let Err(e) = validate_shortcut_for_implementation(&binding, active_implementation(&app)) {
+    if let Err(e) = validate_shortcut(&binding) {
         warn!("change_binding validation error: {}", e);
         return Err(e);
     }
@@ -293,31 +213,6 @@ pub fn resume_binding(app: AppHandle, id: String) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// Get the active keyboard implementation
-#[tauri::command]
-#[specta::specta]
-pub fn get_keyboard_implementation(app: AppHandle) -> String {
-    match active_implementation(&app) {
-        KeyboardImplementation::Tauri => "tauri".to_string(),
-        KeyboardImplementation::HandyKeys => "handy_keys".to_string(),
-    }
-}
-
-// ============================================================================
-// Validation Helpers
-// ============================================================================
-
-/// Validate a shortcut for a specific implementation
-fn validate_shortcut_for_implementation(
-    raw: &str,
-    implementation: KeyboardImplementation,
-) -> Result<(), String> {
-    match implementation {
-        KeyboardImplementation::Tauri => tauri_impl::validate_shortcut(raw),
-        KeyboardImplementation::HandyKeys => handy_keys::validate_shortcut(raw),
-    }
 }
 
 // ============================================================================
@@ -450,10 +345,7 @@ mod tests {
             "option+space",
         ] {
             let mut bindings = bindings_with_speak(shortcut);
-            assert!(
-                !reset_incompatible_bindings(&mut bindings, KeyboardImplementation::HandyKeys),
-                "{shortcut}"
-            );
+            assert!(!reset_incompatible_bindings(&mut bindings), "{shortcut}");
             assert_eq!(bindings["speak"].current_binding, shortcut);
         }
     }
@@ -463,15 +355,10 @@ mod tests {
         let default = settings::get_default_settings().bindings["speak"]
             .current_binding
             .clone();
-        for (shortcut, implementation) in [
-            ("ctrl+numpad 1", KeyboardImplementation::HandyKeys),
-            ("ctrl+shift", KeyboardImplementation::Tauri),
-        ] {
+        // Modifier-only and fn shortcuts the old handy-keys backend accepted.
+        for shortcut in ["ctrl+shift", "fn+space", "fn"] {
             let mut bindings = bindings_with_speak(shortcut);
-            assert!(
-                reset_incompatible_bindings(&mut bindings, implementation),
-                "{shortcut}"
-            );
+            assert!(reset_incompatible_bindings(&mut bindings), "{shortcut}");
             assert_eq!(bindings["speak"].current_binding, default);
             assert_eq!(bindings["play_pause"].current_binding, "disabled");
         }

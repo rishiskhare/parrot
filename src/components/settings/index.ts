@@ -8,8 +8,6 @@ export { ModelsSettings } from "./models/ModelsSettings";
 // Individual setting components
 export { OutputDeviceSelector } from "./OutputDeviceSelector";
 export { ShowOverlay } from "./ShowOverlay";
-export { GlobalShortcutInput } from "./GlobalShortcutInput";
-export { HandyKeysShortcutInput } from "./HandyKeysShortcutInput";
 export { ShortcutInput } from "./ShortcutInput";
 export { AppDataDirectory } from "./AppDataDirectory";
 export { ModelUnloadTimeoutSetting } from "./ModelUnloadTimeout";
