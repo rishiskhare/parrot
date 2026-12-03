@@ -1066,9 +1066,11 @@ fn select_voice_for_language(language: &str, available_voices: &[String]) -> Str
         .unwrap_or_else(|| "af_heart".to_string())
 }
 
+/// Voice name prefixes to try for `language`, in order: the default voice
+/// where there is one, then any voice for the language in alphabetical order.
 fn voice_prefixes_for_language(language: &str) -> &'static [&'static str] {
     match language {
-        "en-gb" => &["bf_", "bm_"],
+        "en-gb" => &["bm_lewis", "bf_", "bm_"],
         "es" => &["ef_", "em_"],
         "fr" => &["ff_"],
         "hi" => &["hf_", "hm_"],
@@ -1076,7 +1078,7 @@ fn voice_prefixes_for_language(language: &str) -> &'static [&'static str] {
         "ja" => &["jf_", "jm_"],
         "pt-br" => &["pf_", "pm_"],
         "cmn" => &["zf_", "zm_"],
-        _ => &["af_", "am_"],
+        _ => &["af_heart", "af_", "am_"],
     }
 }
 
@@ -1483,6 +1485,47 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         assert!(select_voice_for_language("ja", &voices).starts_with("jf_"));
         assert!(select_voice_for_language("pt-br", &voices).starts_with("pf_"));
         assert!(select_voice_for_language("cmn", &voices).starts_with("zf_"));
+    }
+
+    #[test]
+    fn english_defaults_to_heart_and_lewis() {
+        // Sorted like the real voice pack, where alloy and alice sort first.
+        let voices: Vec<String> = [
+            "af_alloy",
+            "af_bella",
+            "af_heart",
+            "am_adam",
+            "bf_alice",
+            "bf_emma",
+            "bm_daniel",
+            "bm_lewis",
+        ]
+        .map(String::from)
+        .to_vec();
+
+        assert_eq!(
+            select_kokoro_voice_for_text(Some("en-US"), None, &voices),
+            "af_heart"
+        );
+        assert_eq!(
+            select_kokoro_voice_for_text(Some("en-GB"), None, &voices),
+            "bm_lewis"
+        );
+        // Languages without a voice fall back to the English default.
+        assert_eq!(
+            select_kokoro_voice_for_text(Some("de"), None, &voices),
+            "af_heart"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_the_first_voice_when_the_default_is_missing() {
+        let voices: Vec<String> = ["af_alloy", "af_bella", "bf_alice"]
+            .map(String::from)
+            .to_vec();
+
+        assert_eq!(select_voice_for_language("en-us", &voices), "af_alloy");
+        assert_eq!(select_voice_for_language("en-gb", &voices), "bf_alice");
     }
 
     #[test]
