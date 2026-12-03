@@ -88,7 +88,8 @@ pub struct ShortcutBinding {
 #[serde(rename_all = "lowercase")]
 pub enum OverlayPosition {
     None,
-    Top,
+    // Parrot 26.11.1 and earlier could also place the overlay at the top.
+    #[serde(alias = "top")]
     Bottom,
 }
 
@@ -695,5 +696,14 @@ mod tests {
         settings.bindings.remove("play_pause");
         assert!(add_missing_bindings(&mut settings));
         assert!(settings.bindings.contains_key("play_pause"));
+    }
+
+    #[test]
+    fn stored_top_overlay_position_moves_to_bottom() {
+        let mut stored = stored_defaults();
+        stored["overlay_position"] = serde_json::json!("top");
+        let (settings, repaired) = parse_settings(&stored);
+        assert!(!repaired);
+        assert_eq!(settings.overlay_position, OverlayPosition::Bottom);
     }
 }

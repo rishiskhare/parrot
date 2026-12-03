@@ -44,13 +44,6 @@ const OVERLAY_URL: &str = "src/overlay/index.html";
 const OVERLAY_WIDTH: f64 = 552.0;
 const OVERLAY_HEIGHT: f64 = 88.0;
 
-// Distance from the top edge (below the menu bar on macOS) to the window. The
-// pill sits 16px further in.
-#[cfg(target_os = "macos")]
-const OVERLAY_TOP_OFFSET: f64 = 40.0;
-#[cfg(not(target_os = "macos"))]
-const OVERLAY_TOP_OFFSET: f64 = 0.0;
-
 // Distance from the bottom edge to the window: the screen edge on macOS (the
 // panel sits above the dock), the work area (above the taskbar or dock)
 // elsewhere. The window's 16px margin is the visible gap.
@@ -78,21 +71,10 @@ fn update_gtk_layer_shell_anchors(overlay_window: &WebviewWindow) {
             if !gtk_window.is_layer_window() {
                 return;
             }
-            let settings = settings::get_settings(window_clone.app_handle());
-            match settings.overlay_position {
-                OverlayPosition::Top => {
-                    gtk_window.set_anchor(Edge::Top, true);
-                    gtk_window.set_anchor(Edge::Bottom, false);
-                    gtk_window.set_layer_shell_margin(Edge::Top, OVERLAY_TOP_OFFSET as i32);
-                    gtk_window.set_layer_shell_margin(Edge::Bottom, 0);
-                }
-                OverlayPosition::Bottom | OverlayPosition::None => {
-                    gtk_window.set_anchor(Edge::Bottom, true);
-                    gtk_window.set_anchor(Edge::Top, false);
-                    gtk_window.set_layer_shell_margin(Edge::Bottom, OVERLAY_BOTTOM_OFFSET as i32);
-                    gtk_window.set_layer_shell_margin(Edge::Top, 0);
-                }
-            }
+            gtk_window.set_anchor(Edge::Bottom, true);
+            gtk_window.set_anchor(Edge::Top, false);
+            gtk_window.set_layer_shell_margin(Edge::Bottom, OVERLAY_BOTTOM_OFFSET as i32);
+            gtk_window.set_layer_shell_margin(Edge::Top, 0);
         }
     });
 }
@@ -202,12 +184,11 @@ fn is_mouse_within_monitor(
         && mouse_y < (monitor_y + monitor_height as i32)
 }
 
-/// Top-left corner, in logical pixels, that centers the overlay on the
-/// monitor under the cursor at the configured edge.
+/// Top-left corner, in logical pixels, that centers the overlay at the bottom of
+/// the monitor under the cursor.
 fn calculate_overlay_position(app_handle: &AppHandle) -> Option<(f64, f64)> {
     let monitor = get_monitor_with_cursor(app_handle)?;
     let scale = monitor.scale_factor();
-    let settings = settings::get_settings(app_handle);
 
     // Use work area for horizontal centering (respects side docks).
     let work_area = monitor.work_area();
@@ -215,29 +196,21 @@ fn calculate_overlay_position(app_handle: &AppHandle) -> Option<(f64, f64)> {
     let work_area_x = work_area.position.x as f64 / scale;
     let x = work_area_x + (work_area_width - OVERLAY_WIDTH) / 2.0;
 
-    let y = match settings.overlay_position {
-        OverlayPosition::Top => work_area.position.y as f64 / scale + OVERLAY_TOP_OFFSET,
-        OverlayPosition::Bottom | OverlayPosition::None => {
-            // macOS: the NSPanel renders above the dock at
-            // PanelLevel::Status, so float just above the screen bottom.
-            // Elsewhere, float above the taskbar/dock via the work area.
-            #[cfg(target_os = "macos")]
-            let (bottom_y, bottom_height) = (monitor.position().y, monitor.size().height);
-            #[cfg(not(target_os = "macos"))]
-            let (bottom_y, bottom_height) = (work_area.position.y, work_area.size.height);
-            bottom_y as f64 / scale + bottom_height as f64 / scale
-                - OVERLAY_HEIGHT
-                - OVERLAY_BOTTOM_OFFSET
-        }
-    };
+    // macOS: the NSPanel renders above the dock at PanelLevel::Status, so
+    // float just above the screen bottom. Elsewhere, float above the
+    // taskbar/dock via the work area.
+    #[cfg(target_os = "macos")]
+    let (bottom_y, bottom_height) = (monitor.position().y, monitor.size().height);
+    #[cfg(not(target_os = "macos"))]
+    let (bottom_y, bottom_height) = (work_area.position.y, work_area.size.height);
+    let y = bottom_y as f64 / scale + bottom_height as f64 / scale
+        - OVERLAY_HEIGHT
+        - OVERLAY_BOTTOM_OFFSET;
 
     Some((x, y))
 }
 
 fn position_overlay(app_handle: &AppHandle, overlay_window: &WebviewWindow) {
-    #[cfg(target_os = "linux")]
-    update_gtk_layer_shell_anchors(overlay_window);
-
     if let Some((x, y)) = calculate_overlay_position(app_handle) {
         let _ =
             overlay_window.set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
@@ -412,13 +385,6 @@ pub fn hide_speaking_overlay(app_handle: &AppHandle) {
             });
         });
     });
-}
-
-/// Moves the overlay to match the overlay position setting.
-pub fn update_overlay_position(app_handle: &AppHandle) {
-    if let Some(window) = app_handle.get_webview_window(OVERLAY_LABEL) {
-        position_overlay(app_handle, &window);
-    }
 }
 
 /// Shows a caption while speaking.

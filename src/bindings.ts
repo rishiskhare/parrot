@@ -492,7 +492,7 @@ export type ModelInfo = { id: string; name: string; description: string; filenam
 components?: ModelComponent[] }
 export type ModelStatus = { model_id: string; model_name: string; model_description: string; accuracy_score: number; speed_score: number; is_recommended: boolean; model_dir: string; model_files_present: boolean; model_loaded: boolean }
 export type ModelUnloadTimeout = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1" | "sec_5"
-export type OverlayPosition = "none" | "top" | "bottom"
+export type OverlayPosition = "none" | "bottom"
 export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
 
 /** tauri-specta globals **/

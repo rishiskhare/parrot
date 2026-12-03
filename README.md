@@ -78,7 +78,7 @@ pkill -USR2 -n parrot
 <details>
 <summary>Troubleshooting</summary>
 
-- The speaking overlay is off by default on Linux (`Overlay Position: None`) because some compositors treat it as the active window and steal focus.
+- The speaking overlay is off by default on Linux (Settings → Advanced → Show Overlay) because some compositors treat it as the active window and steal focus.
 - If the app fails to start, try setting `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 - If you see `error while loading shared libraries: libgtk-layer-shell.so.0`, install `libgtk-layer-shell0` (Ubuntu/Debian) or `gtk-layer-shell` (Fedora, Arch).
 

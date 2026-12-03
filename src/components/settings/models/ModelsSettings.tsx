@@ -1,11 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, Globe } from "lucide-react";
 import type { ModelCardStatus } from "@/components/onboarding";
 import { ModelCard } from "@/components/onboarding";
 import { useModelStore } from "@/stores/modelStore";
-import { LANGUAGES } from "@/lib/constants/languages.ts";
 import type { ModelInfo } from "@/bindings";
 
 const SUPPORTED_ENGINE_TYPES: ModelInfo["engine_type"][] = ["Kokoro"];
@@ -14,19 +12,9 @@ const isSupportedModel = (model: ModelInfo): boolean => {
   return SUPPORTED_ENGINE_TYPES.includes(model.engine_type);
 };
 
-// check if model supports a language based on its supported_languages list
-const modelSupportsLanguage = (model: ModelInfo, langCode: string): boolean => {
-  return model.supported_languages.includes(langCode);
-};
-
 export const ModelsSettings: React.FC = () => {
   const { t } = useTranslation();
   const [switchingModelId, setSwitchingModelId] = useState<string | null>(null);
-  const [languageFilter, setLanguageFilter] = useState("all");
-  const [languageDropdownOpen, setLanguageDropdownOpen] = useState(false);
-  const [languageSearch, setLanguageSearch] = useState("");
-  const languageDropdownRef = useRef<HTMLDivElement>(null);
-  const languageSearchInputRef = useRef<HTMLInputElement>(null);
   const {
     models,
     currentModel,
@@ -35,54 +23,14 @@ export const ModelsSettings: React.FC = () => {
     downloadStats,
     extractingModels,
     loading,
-    loadModels,
     downloadModel,
     cancelDownload,
     selectModel,
     deleteModel,
   } = useModelStore();
-  const filteredEngineModels = useMemo(() => {
+  const supportedModels = useMemo(() => {
     return models.filter(isSupportedModel);
   }, [models]);
-
-  // click outside handler for language dropdown
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (
-        languageDropdownRef.current &&
-        !languageDropdownRef.current.contains(event.target as Node)
-      ) {
-        setLanguageDropdownOpen(false);
-        setLanguageSearch("");
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  // focus search input when dropdown opens
-  useEffect(() => {
-    if (languageDropdownOpen && languageSearchInputRef.current) {
-      languageSearchInputRef.current.focus();
-    }
-  }, [languageDropdownOpen]);
-
-  // filtered languages for dropdown (exclude "auto")
-  const filteredLanguages = useMemo(() => {
-    return LANGUAGES.filter(
-      (lang) =>
-        lang.value !== "auto" &&
-        lang.label.toLowerCase().includes(languageSearch.toLowerCase()),
-    );
-  }, [languageSearch]);
-
-  // Get selected language label
-  const selectedLanguageLabel = useMemo(() => {
-    if (languageFilter === "all") {
-      return t("settings.models.filters.allLanguages");
-    }
-    return LANGUAGES.find((lang) => lang.value === languageFilter)?.label || "";
-  }, [languageFilter, t]);
 
   const getModelStatus = (modelId: string): ModelCardStatus => {
     if (modelId in extractingModels) {
@@ -97,7 +45,7 @@ export const ModelsSettings: React.FC = () => {
     if (modelId === currentModel) {
       return "active";
     }
-    const model = filteredEngineModels.find((m: ModelInfo) => m.id === modelId);
+    const model = supportedModels.find((m: ModelInfo) => m.id === modelId);
     if (model?.is_downloaded) {
       return "available";
     }
@@ -128,7 +76,7 @@ export const ModelsSettings: React.FC = () => {
   };
 
   const handleModelDelete = async (modelId: string) => {
-    const model = filteredEngineModels.find((m: ModelInfo) => m.id === modelId);
+    const model = supportedModels.find((m: ModelInfo) => m.id === modelId);
     const modelName = model?.name || modelId;
     const isActive = modelId === currentModel;
 
@@ -159,22 +107,12 @@ export const ModelsSettings: React.FC = () => {
     }
   };
 
-  // Filter models based on language filter
-  const filteredModels = useMemo(() => {
-    return filteredEngineModels.filter((model: ModelInfo) => {
-      if (languageFilter !== "all") {
-        if (!modelSupportsLanguage(model, languageFilter)) return false;
-      }
-      return true;
-    });
-  }, [filteredEngineModels, languageFilter]);
-
-  // Split filtered models into downloaded (including custom) and available sections
+  // Split models into downloaded (including custom) and available sections
   const { downloadedModels, availableModels } = useMemo(() => {
     const downloaded: ModelInfo[] = [];
     const available: ModelInfo[] = [];
 
-    for (const model of filteredModels) {
+    for (const model of supportedModels) {
       if (
         model.is_custom ||
         model.is_downloaded ||
@@ -199,7 +137,7 @@ export const ModelsSettings: React.FC = () => {
       downloadedModels: downloaded,
       availableModels: available,
     };
-  }, [filteredModels, downloadingModels, extractingModels, currentModel]);
+  }, [supportedModels, downloadingModels, extractingModels, currentModel]);
 
   if (loading) {
     return (
@@ -210,6 +148,21 @@ export const ModelsSettings: React.FC = () => {
       </div>
     );
   }
+
+  const renderCard = (model: ModelInfo) => (
+    <ModelCard
+      key={model.id}
+      model={model}
+      status={getModelStatus(model.id)}
+      onSelect={handleModelSelect}
+      onDownload={handleModelDownload}
+      onDelete={handleModelDelete}
+      onCancel={handleModelCancel}
+      downloadProgress={getDownloadProgress(model.id)}
+      downloadSpeed={getDownloadSpeed(model.id)}
+      showRecommended={false}
+    />
+  );
 
   return (
     <div className="max-w-3xl w-full mx-auto space-y-4">
@@ -222,144 +175,21 @@ export const ModelsSettings: React.FC = () => {
         </p>
       </div>
       <div className="space-y-6">
-        {/* Downloaded Models Section — header always visible so filter stays accessible */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
+        {downloadedModels.length > 0 && (
+          <div className="space-y-3">
             <h2 className="text-sm font-medium text-text/60">
               {t("settings.models.yourModels")}
             </h2>
-            {/* Language filter dropdown */}
-            <div className="relative" ref={languageDropdownRef}>
-              <button
-                type="button"
-                onClick={() => setLanguageDropdownOpen(!languageDropdownOpen)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${
-                  languageFilter !== "all"
-                    ? "bg-logo-primary/20 text-logo-primary"
-                    : "bg-mid-gray/10 text-text/60 hover:bg-mid-gray/20"
-                }`}
-              >
-                <Globe className="w-3.5 h-3.5" />
-                <span className="max-w-[120px] truncate">
-                  {selectedLanguageLabel}
-                </span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform ${
-                    languageDropdownOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
-
-              {languageDropdownOpen && (
-                <div className="absolute top-full right-0 mt-1 w-56 bg-background border border-mid-gray/80 rounded-lg shadow-lg z-50 overflow-hidden">
-                  <div className="p-2 border-b border-mid-gray/40">
-                    <input
-                      ref={languageSearchInputRef}
-                      type="text"
-                      value={languageSearch}
-                      onChange={(e) => setLanguageSearch(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && filteredLanguages.length > 0) {
-                          setLanguageFilter(filteredLanguages[0].value);
-                          setLanguageDropdownOpen(false);
-                          setLanguageSearch("");
-                        } else if (e.key === "Escape") {
-                          setLanguageDropdownOpen(false);
-                          setLanguageSearch("");
-                        }
-                      }}
-                      placeholder={t(
-                        "settings.general.language.searchPlaceholder",
-                      )}
-                      className="w-full px-2 py-1 text-sm bg-mid-gray/10 border border-mid-gray/40 rounded-md focus:outline-none focus:ring-1 focus:ring-logo-primary"
-                    />
-                  </div>
-                  <div className="max-h-48 overflow-y-auto">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLanguageFilter("all");
-                        setLanguageDropdownOpen(false);
-                        setLanguageSearch("");
-                      }}
-                      className={`w-full px-3 py-1.5 text-sm text-left transition-colors ${
-                        languageFilter === "all"
-                          ? "bg-logo-primary/20 text-logo-primary font-semibold"
-                          : "hover:bg-mid-gray/10"
-                      }`}
-                    >
-                      {t("settings.models.filters.allLanguages")}
-                    </button>
-                    {filteredLanguages.map((lang) => (
-                      <button
-                        key={lang.value}
-                        type="button"
-                        onClick={() => {
-                          setLanguageFilter(lang.value);
-                          setLanguageDropdownOpen(false);
-                          setLanguageSearch("");
-                        }}
-                        className={`w-full px-3 py-1.5 text-sm text-left transition-colors ${
-                          languageFilter === lang.value
-                            ? "bg-logo-primary/20 text-logo-primary font-semibold"
-                            : "hover:bg-mid-gray/10"
-                        }`}
-                      >
-                        {lang.label}
-                      </button>
-                    ))}
-                    {filteredLanguages.length === 0 && (
-                      <div className="px-3 py-2 text-sm text-text/50 text-center">
-                        {t("settings.general.language.noResults")}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            {downloadedModels.map(renderCard)}
           </div>
-          {downloadedModels.map((model: ModelInfo) => (
-            <ModelCard
-              key={model.id}
-              model={model}
-              status={getModelStatus(model.id)}
-              onSelect={handleModelSelect}
-              onDownload={handleModelDownload}
-              onDelete={handleModelDelete}
-              onCancel={handleModelCancel}
-              downloadProgress={getDownloadProgress(model.id)}
-              downloadSpeed={getDownloadSpeed(model.id)}
-              showRecommended={false}
-            />
-          ))}
-        </div>
+        )}
 
-        {/* Available Models Section */}
         {availableModels.length > 0 && (
           <div className="space-y-3">
             <h2 className="text-sm font-medium text-text/60">
               {t("settings.models.availableModels")}
             </h2>
-            {availableModels.map((model: ModelInfo) => (
-              <ModelCard
-                key={model.id}
-                model={model}
-                status={getModelStatus(model.id)}
-                onSelect={handleModelSelect}
-                onDownload={handleModelDownload}
-                onDelete={handleModelDelete}
-                onCancel={handleModelCancel}
-                downloadProgress={getDownloadProgress(model.id)}
-                downloadSpeed={getDownloadSpeed(model.id)}
-                showRecommended={false}
-              />
-            ))}
-          </div>
-        )}
-
-        {filteredModels.length === 0 && (
-          <div className="text-center py-8 text-text/50">
-            {t("settings.models.noModelsMatch")}
+            {availableModels.map(renderCard)}
           </div>
         )}
       </div>
