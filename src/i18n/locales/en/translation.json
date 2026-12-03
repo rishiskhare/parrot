@@ -173,6 +173,7 @@
       "openFolder": "Open Audio Folder",
       "loading": "Loading history...",
       "empty": "No spoken text yet. Use the shortcut to start speaking!",
+      "unavailable": "Speech history couldn't be opened. Speaking still works; see the log for details.",
       "copyToClipboard": "Copy text to clipboard",
       "save": "Save entry",
       "unsave": "Remove from saved",

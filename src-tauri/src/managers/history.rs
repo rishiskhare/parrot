@@ -17,9 +17,12 @@ const LEGACY_RECORDINGS_DIR_NAME: &str = "recordings";
 /// Database migrations for speech history.
 /// Each migration is applied in order. The library tracks which migrations
 /// have been applied using SQLite's user_version pragma.
-static MIGRATIONS: &[M] = &[
-    M::up(
-        "CREATE TABLE IF NOT EXISTS transcription_history (
+///
+/// Parrot 26.11.1 and earlier fail to start if the database is at a newer
+/// migration than they know, so add migrations only when a schema change is
+/// worth breaking downgrades.
+static MIGRATIONS: &[M] = &[M::up(
+    "CREATE TABLE IF NOT EXISTS transcription_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             file_name TEXT NOT NULL,
             timestamp INTEGER NOT NULL,
@@ -27,11 +30,7 @@ static MIGRATIONS: &[M] = &[
             title TEXT NOT NULL,
             transcription_text TEXT NOT NULL
         );",
-    ),
-    // The UI formats each entry's date from its timestamp, so the stored
-    // title was never shown.
-    M::up("ALTER TABLE transcription_history DROP COLUMN title;"),
-];
+)];
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct HistoryEntry {
@@ -166,8 +165,10 @@ impl HistoryManager {
 
     fn save_to_database(&self, file_name: String, timestamp: i64, text: String) -> Result<()> {
         let conn = self.get_connection()?;
+        // `title` isn't shown anywhere (the UI formats the timestamp), but the
+        // column is NOT NULL and kept so 26.11.1 can still open this database.
         conn.execute(
-            "INSERT INTO transcription_history (file_name, timestamp, saved, transcription_text) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO transcription_history (file_name, timestamp, saved, title, transcription_text) VALUES (?1, ?2, ?3, '', ?4)",
             params![file_name, timestamp, false, text],
         )?;
 
@@ -452,11 +453,22 @@ mod tests {
 
     fn insert_entry(conn: &Connection, timestamp: i64, text: &str) {
         conn.execute(
-            "INSERT INTO transcription_history (file_name, timestamp, saved, transcription_text)
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO transcription_history (file_name, timestamp, saved, title, transcription_text)
+             VALUES (?1, ?2, ?3, '', ?4)",
             params![format!("parrot-{}.wav", timestamp), timestamp, false, text],
         )
         .expect("insert history entry");
+    }
+
+    /// Parrot 26.11.1 knows only the first migration and won't start on a
+    /// database past it. Raise this only when breaking downgrades is intended.
+    #[test]
+    fn schema_stays_readable_by_26_11_1() {
+        let conn = setup_conn();
+        let version: i32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("read user_version");
+        assert_eq!(version, 1);
     }
 
     #[test]

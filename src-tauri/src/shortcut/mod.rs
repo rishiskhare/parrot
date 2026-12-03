@@ -9,6 +9,7 @@ use specta::Type;
 use std::collections::HashMap;
 use tauri::AppHandle;
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_global_shortcut::Shortcut;
 
 use crate::settings::{self, get_settings, ModelUnloadTimeout, OverlayPosition, ShortcutBinding};
 use crate::tray;
@@ -47,6 +48,23 @@ fn reset_incompatible_bindings(bindings: &mut HashMap<String, ShortcutBinding>) 
         }
     }
     changed
+}
+
+/// Whether a binding other than `id` already uses `shortcut`. Two bindings on
+/// one key both fire, and ending speech would release the shared key when it
+/// unregisters play/pause.
+fn shortcut_in_use(
+    bindings: &HashMap<String, ShortcutBinding>,
+    id: &str,
+    shortcut: &Shortcut,
+) -> bool {
+    bindings.iter().any(|(other_id, other)| {
+        other_id != id
+            && other
+                .current_binding
+                .parse::<Shortcut>()
+                .is_ok_and(|s| s == *shortcut)
+    })
 }
 
 fn play_pause_disabled(settings: &settings::AppSettings) -> bool {
@@ -99,6 +117,23 @@ pub fn change_binding(
 
     let mut settings = settings::get_settings(&app);
 
+    // Only play/pause can be turned off ("disabled"). Anything else must be a
+    // registrable shortcut that no other binding uses. Checked before the old
+    // shortcut is unregistered, so a rejected change leaves it working.
+    if binding.eq_ignore_ascii_case("disabled") {
+        if id != settings::PLAY_PAUSE_BINDING {
+            return Err("This shortcut can't be turned off".to_string());
+        }
+    } else {
+        validate_shortcut(&binding)?;
+        let shortcut = binding.parse::<Shortcut>().map_err(|e| e.to_string())?;
+        if shortcut_in_use(&settings.bindings, &id, &shortcut) {
+            return Err(format!(
+                "{binding} is already used by another Parrot shortcut"
+            ));
+        }
+    }
+
     // Get the binding to modify, or create it from defaults if it doesn't exist
     let binding_to_modify = match settings.bindings.get(&id) {
         Some(binding) => binding.clone(),
@@ -147,11 +182,6 @@ pub fn change_binding(
         error!("change_binding error: {}", error_msg);
     }
 
-    if let Err(e) = validate_shortcut(&binding) {
-        warn!("change_binding validation error: {}", e);
-        return Err(e);
-    }
-
     // Create an updated binding
     let mut updated_binding = binding_to_modify;
     updated_binding.current_binding = binding;
@@ -184,7 +214,9 @@ pub fn change_binding(
 #[tauri::command]
 #[specta::specta]
 pub fn reset_binding(app: AppHandle, id: String) -> Result<BindingResponse, String> {
-    let binding = settings::get_stored_binding(&app, &id);
+    let binding = settings::get_bindings(&app)
+        .remove(&id)
+        .ok_or_else(|| format!("Unknown shortcut '{id}'"))?;
     change_binding(app, id, binding.default_binding)
 }
 
@@ -193,6 +225,10 @@ pub fn reset_binding(app: AppHandle, id: String) -> Result<BindingResponse, Stri
 #[tauri::command]
 #[specta::specta]
 pub fn suspend_binding(app: AppHandle, id: String) -> Result<(), String> {
+    // Play/pause is registered only while speech plays (see tts.rs).
+    if id == settings::PLAY_PAUSE_BINDING {
+        return Ok(());
+    }
     if let Some(b) = settings::get_bindings(&app).get(&id).cloned() {
         if let Err(e) = unregister_shortcut(&app, b) {
             error!("suspend_binding error for id '{}': {}", id, e);
@@ -206,6 +242,10 @@ pub fn suspend_binding(app: AppHandle, id: String) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub fn resume_binding(app: AppHandle, id: String) -> Result<(), String> {
+    // Play/pause is registered only while speech plays (see tts.rs).
+    if id == settings::PLAY_PAUSE_BINDING {
+        return Ok(());
+    }
     if let Some(b) = settings::get_bindings(&app).get(&id).cloned() {
         if let Err(e) = register_shortcut(&app, b) {
             error!("resume_binding error for id '{}': {}", id, e);
@@ -330,6 +370,31 @@ mod tests {
         let mut bindings = settings::get_default_settings().bindings;
         bindings.get_mut("speak").unwrap().current_binding = shortcut.to_string();
         bindings
+    }
+
+    #[test]
+    fn shortcut_in_use_finds_other_bindings_only() {
+        let bindings = bindings_with_speak("option+space");
+        let space = "option+space".parse::<Shortcut>().unwrap();
+        // Another binding (play/pause) can't take speak's key...
+        assert!(shortcut_in_use(
+            &bindings,
+            settings::PLAY_PAUSE_BINDING,
+            &space
+        ));
+        // ...but speak keeping its own key isn't a conflict.
+        assert!(!shortcut_in_use(&bindings, settings::SPEAK_BINDING, &space));
+        // A free key, and a "disabled" binding, never conflict.
+        let free = "ctrl+shift+k".parse::<Shortcut>().unwrap();
+        assert!(!shortcut_in_use(
+            &bindings,
+            settings::PLAY_PAUSE_BINDING,
+            &free
+        ));
+        assert_eq!(
+            bindings[settings::PLAY_PAUSE_BINDING].current_binding,
+            "disabled"
+        );
     }
 
     #[test]

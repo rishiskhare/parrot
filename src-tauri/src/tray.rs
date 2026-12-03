@@ -136,7 +136,10 @@ pub fn set_tray_visibility(app: &AppHandle, visible: bool) {
 }
 
 pub fn copy_last_text(app: &AppHandle) {
-    let history_manager = app.state::<Arc<HistoryManager>>();
+    let Some(history_manager) = app.try_state::<Arc<HistoryManager>>() else {
+        warn!("Speech history is unavailable, so there's no last text to copy.");
+        return;
+    };
     let entry = match history_manager.get_latest_entry() {
         Ok(Some(entry)) => entry,
         Ok(None) => {

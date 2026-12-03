@@ -55,7 +55,7 @@ Parrot speaks English (US and UK), Spanish, French, Hindi, Italian, Japanese, Br
 | ---------------------------- | -------------- | --------------- |
 | Speak selected text, or stop | `Option+Space` | `Ctrl+Space`    |
 
-To pause and resume speech, turn on the pause shortcut (`Option+P` on macOS, `Alt+P` on Windows and Linux) in **Settings → General**. You can change any shortcut there.
+To pause and resume speech, turn on the pause shortcut (`Option+P` on macOS, `Alt+P` on Windows) in **Settings → General**. You can change any shortcut there.
 
 ## Linux
 

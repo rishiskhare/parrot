@@ -160,8 +160,14 @@ fn initialize_core_logic(
     // Initialize the managers
     let model_manager =
         Arc::new(ModelManager::new(app_handle).expect("Failed to initialize model manager"));
-    let history_manager =
-        Arc::new(HistoryManager::new(app_handle).expect("Failed to initialize history manager"));
+    // History is optional: if its database can't be opened (corrupt, locked,
+    // or from a newer Parrot), run without it instead of failing to start.
+    match HistoryManager::new(app_handle) {
+        Ok(history_manager) => {
+            app_handle.manage(Arc::new(history_manager));
+        }
+        Err(e) => log::error!("Speech history is unavailable: {e:#}"),
+    }
     let speech_manager = Arc::new(
         TTSManager::new(app_handle, model_manager.clone(), espeak_paths)
             .expect("Failed to initialize speech manager"),
@@ -169,7 +175,6 @@ fn initialize_core_logic(
 
     // Add managers to Tauri's managed state
     app_handle.manage(model_manager.clone());
-    app_handle.manage(history_manager.clone());
     app_handle.manage(speech_manager);
 
     // Installed models keep working on their older files while newer ones download.

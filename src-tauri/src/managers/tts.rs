@@ -105,6 +105,7 @@ impl TTSManager {
             let app_handle_clone = app_handle.clone();
             let last_activity_clone = Arc::clone(&last_activity);
             let shutdown_signal_clone = Arc::clone(&shutdown_signal);
+            let active_request_clone = Arc::clone(&active_request);
 
             thread::spawn(move || {
                 loop {
@@ -112,6 +113,13 @@ impl TTSManager {
 
                     if shutdown_signal_clone.load(Ordering::Relaxed) {
                         break;
+                    }
+
+                    // Speech in progress counts as activity, so the timeout runs from when
+                    // speech last ended and a long read is never unloaded partway through.
+                    if active_request_clone.load(Ordering::SeqCst) != 0 {
+                        last_activity_clone.store(now_ms(), Ordering::Relaxed);
+                        continue;
                     }
 
                     let settings = get_settings(&app_handle_clone);
@@ -700,23 +708,23 @@ impl TTSManager {
                 clear_active_request_if_owned(&active_request, request_id);
                 lifecycle_state.store(TtsLifecycleState::Idle as u8, Ordering::SeqCst);
                 clear_sink_if_owned_by_request(&current_sink, request_id);
-                hide_speaking_overlay(&app_handle);
-                crate::shortcut::unregister_play_pause_shortcut(&app_handle);
+                end_speech_ui(&app_handle);
                 info!(
                     "TTS playback finished in {}ms ({:.2}s audio)",
                     started_at.elapsed().as_millis(),
                     total_audio_seconds
                 );
 
-                // Save to history
+                // Save to history, unless its database couldn't be opened.
                 if !collected_samples.is_empty() {
-                    let history_manager = app_handle.state::<Arc<HistoryManager>>();
-                    if let Err(e) = history_manager.save_synthesis(
-                        collected_samples,
-                        text.clone(),
-                        collected_sample_rate,
-                    ) {
-                        error!("Failed to save TTS history entry: {}", e);
+                    if let Some(history_manager) = app_handle.try_state::<Arc<HistoryManager>>() {
+                        if let Err(e) = history_manager.save_synthesis(
+                            collected_samples,
+                            text.clone(),
+                            collected_sample_rate,
+                        ) {
+                            error!("Failed to save TTS history entry: {}", e);
+                        }
                     }
                 }
 
@@ -753,7 +761,7 @@ impl TTSManager {
             }
         }
 
-        hide_speaking_overlay(&self.app_handle);
+        end_speech_ui(&self.app_handle);
     }
 
     fn wait_for_pending_model_load(&self) -> Result<()> {
@@ -1001,8 +1009,14 @@ fn set_idle_and_cleanup_for_request(
     clear_active_request_if_owned(active_request, request_id);
     lifecycle_state.store(TtsLifecycleState::Idle as u8, Ordering::SeqCst);
     clear_sink_if_owned_by_request(current_sink, request_id);
-    hide_speaking_overlay(app_handle);
+    end_speech_ui(app_handle);
     true
+}
+
+/// Hides the overlay and releases the play/pause shortcut, however speech ends.
+fn end_speech_ui(app_handle: &AppHandle) {
+    hide_speaking_overlay(app_handle);
+    crate::shortcut::unregister_play_pause_shortcut(app_handle);
 }
 
 fn clear_active_request_if_owned(active_request: &Arc<AtomicU64>, request_id: u64) {

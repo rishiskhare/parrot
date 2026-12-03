@@ -1,6 +1,11 @@
 //! Registers shortcuts with Tauri's global-shortcut plugin.
 
 use log::{error, warn};
+#[cfg(not(target_os = "linux"))]
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -112,49 +117,56 @@ pub fn unregister_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<
     Ok(())
 }
 
-/// Register the play/pause shortcut (called when speaking starts)
-pub fn register_play_pause_shortcut(app: &AppHandle) {
-    #[cfg(target_os = "linux")]
-    {
-        let _ = app;
-        return;
-    }
+/// Whether play/pause should be registered: true while speech plays.
+#[cfg(not(target_os = "linux"))]
+static PLAY_PAUSE_WANTED: AtomicBool = AtomicBool::new(false);
+/// Serializes applying `PLAY_PAUSE_WANTED`, so the latest request wins even
+/// when the background tasks run out of order.
+#[cfg(not(target_os = "linux"))]
+static PLAY_PAUSE_LOCK: Mutex<()> = Mutex::new(());
 
-    #[cfg(not(target_os = "linux"))]
-    {
-        let app_clone = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Some(binding) = get_settings(&app_clone)
-                .bindings
-                .get(settings::PLAY_PAUSE_BINDING)
-                .cloned()
-            {
-                // Ignore error if already registered
-                let _ = register_shortcut(&app_clone, binding);
-            }
-        });
-    }
+/// Registers or unregisters play/pause to match `wanted`. Runs on a background
+/// task, because callers include the main thread, which the plugin needs.
+#[cfg(not(target_os = "linux"))]
+fn sync_play_pause_shortcut(app: &AppHandle, wanted: bool) {
+    PLAY_PAUSE_WANTED.store(wanted, Ordering::SeqCst);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _guard = PLAY_PAUSE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let wanted = PLAY_PAUSE_WANTED.load(Ordering::SeqCst);
+        let Some(binding) = get_settings(&app)
+            .bindings
+            .get(settings::PLAY_PAUSE_BINDING)
+            .cloned()
+        else {
+            return;
+        };
+        let Ok(shortcut) = binding.current_binding.parse::<Shortcut>() else {
+            return;
+        };
+        let registered = app.global_shortcut().is_registered(shortcut);
+        if wanted && !registered {
+            let _ = register_shortcut(&app, binding);
+        } else if !wanted && registered {
+            let _ = unregister_shortcut(&app, binding);
+        }
+    });
 }
 
-/// Unregister the play/pause shortcut (called when speaking stops)
+/// Register the play/pause shortcut (called when speaking starts). Not
+/// supported on Linux.
+pub fn register_play_pause_shortcut(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    let _ = app;
+    #[cfg(not(target_os = "linux"))]
+    sync_play_pause_shortcut(app, true);
+}
+
+/// Unregister the play/pause shortcut (called when speaking stops). Not
+/// supported on Linux.
 pub fn unregister_play_pause_shortcut(app: &AppHandle) {
     #[cfg(target_os = "linux")]
-    {
-        let _ = app;
-        return;
-    }
-
+    let _ = app;
     #[cfg(not(target_os = "linux"))]
-    {
-        let app_clone = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Some(binding) = get_settings(&app_clone)
-                .bindings
-                .get(settings::PLAY_PAUSE_BINDING)
-                .cloned()
-            {
-                let _ = unregister_shortcut(&app_clone, binding);
-            }
-        });
-    }
+    sync_play_pause_shortcut(app, false);
 }

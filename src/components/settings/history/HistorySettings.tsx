@@ -16,6 +16,8 @@ export const HistorySettings: React.FC = () => {
   const osType = useOsType();
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  // True when the backend couldn't open the history database.
+  const [unavailable, setUnavailable] = useState(false);
 
   const loadHistoryEntries = useCallback(
     () =>
@@ -24,10 +26,15 @@ export const HistorySettings: React.FC = () => {
         .then((result) => {
           if (result.status === "ok") {
             setHistoryEntries(result.data);
+            setUnavailable(false);
+          } else {
+            console.error("Failed to load history entries:", result.error);
+            setUnavailable(true);
           }
         })
         .catch((error) => {
           console.error("Failed to load history entries:", error);
+          setUnavailable(true);
         })
         .finally(() => setLoading(false)),
     [],
@@ -125,23 +132,27 @@ export const HistorySettings: React.FC = () => {
           <h2 className="text-xs font-medium text-mid-gray uppercase tracking-wide">
             {t("settings.history.title")}
           </h2>
-          <Button
-            onClick={openHistoryFolder}
-            variant="secondary"
-            size="sm"
-            className="flex items-center gap-2"
-            title={t("settings.history.openFolder")}
-          >
-            <FolderOpen className="w-4 h-4" />
-            <span>{t("settings.history.openFolder")}</span>
-          </Button>
+          {!unavailable && (
+            <Button
+              onClick={openHistoryFolder}
+              variant="secondary"
+              size="sm"
+              className="flex items-center gap-2"
+              title={t("settings.history.openFolder")}
+            >
+              <FolderOpen className="w-4 h-4" />
+              <span>{t("settings.history.openFolder")}</span>
+            </Button>
+          )}
         </div>
         <div className="bg-background border border-mid-gray/20 rounded-lg overflow-visible">
           {isEmpty ? (
             <div className="px-4 py-3 text-center text-text/60">
               {loading
                 ? t("settings.history.loading")
-                : t("settings.history.empty")}
+                : unavailable
+                  ? t("settings.history.unavailable")
+                  : t("settings.history.empty")}
             </div>
           ) : (
             <div className="divide-y divide-mid-gray/20">
