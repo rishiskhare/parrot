@@ -225,16 +225,6 @@ Community feedback is essential to keeping Parrot the best it can be for everyon
 
    **Remember:** PRs that fix a reported issue or build on an existing feature request are prioritized. Link the issue in your PR. It is not required, but it helps the PR get merged faster.
 
-### AI Assistance Disclosure
-
-**AI-assisted PRs are welcome!** Use whatever tools help you contribute, just be upfront about it.
-
-In your PR description, please include:
-
-- Whether AI was used (yes/no)
-- Which tools were used (e.g., "Claude Code", "GitHub Copilot", "ChatGPT")
-- How extensively it was used (e.g., "generated boilerplate", "helped debug", "wrote most of the code")
-
 ### Code Style Guidelines
 
 **Rust:**

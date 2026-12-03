@@ -9,7 +9,7 @@ pre-commit:
       run: bunx prettier --check --ignore-unknown {staged_files}
     - name: rustfmt
       glob: "*.rs"
-      run: rustfmt --check --edition 2021 {staged_files}
+      run: rustfmt --check {staged_files}
     - name: eslint
       glob: "*.{js,ts,tsx}"
       run: bunx eslint --max-warnings 0 --no-warn-ignored {staged_files}
