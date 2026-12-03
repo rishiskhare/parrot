@@ -6,11 +6,6 @@ import { ResetButton } from "../ui/ResetButton";
 import { Dropdown, type DropdownOption } from "../ui/Dropdown";
 import { useSettings } from "../../hooks/useSettings";
 
-interface KokoroVoiceSelectorProps {
-  descriptionMode?: "inline" | "tooltip";
-  grouped?: boolean;
-}
-
 const VOICE_META: Record<
   string,
   { name: string; lang: string; gender: string }
@@ -94,10 +89,7 @@ function getVoiceLabel(voiceId: string): string {
   return voiceId;
 }
 
-export const KokoroVoiceSelector: React.FC<KokoroVoiceSelectorProps> = ({
-  descriptionMode = "tooltip",
-  grouped = false,
-}) => {
+export const KokoroVoiceSelector: React.FC = () => {
   const { t } = useTranslation();
   const { getSetting, updateSetting, resetSetting, isUpdating } = useSettings();
   const [voices, setVoices] = useState<string[]>([]);
@@ -150,8 +142,6 @@ export const KokoroVoiceSelector: React.FC<KokoroVoiceSelectorProps> = ({
     <SettingContainer
       title={t("settings.modelSettings.kokoroVoice.title")}
       description={t("settings.modelSettings.kokoroVoice.description")}
-      descriptionMode={descriptionMode}
-      grouped={grouped}
     >
       <div className="flex items-center space-x-1">
         <Dropdown

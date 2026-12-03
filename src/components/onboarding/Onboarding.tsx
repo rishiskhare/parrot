@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import type { ModelInfo } from "@/bindings";
 import type { ModelCardStatus } from "./ModelCard";
 import ModelCard from "./ModelCard";
 import ParrotTextLogo from "../icons/ParrotTextLogo";
@@ -49,6 +48,7 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
     downloadingModels,
     selectModel,
     onModelSelected,
+    t,
   ]);
 
   const handleDownloadModel = async (modelId: string) => {
@@ -86,9 +86,8 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
       <div className="max-w-[600px] w-full mx-auto text-center flex-1 flex flex-col min-h-0">
         <div className="flex flex-col gap-4 pb-6">
           {models
-            .filter((m: ModelInfo) => !m.is_downloaded)
-            .filter((model: ModelInfo) => model.is_recommended)
-            .map((model: ModelInfo) => (
+            .filter((model) => !model.is_downloaded && model.is_recommended)
+            .map((model) => (
               <ModelCard
                 key={model.id}
                 model={model}
@@ -103,13 +102,9 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
             ))}
 
           {models
-            .filter((m: ModelInfo) => !m.is_downloaded)
-            .filter((model: ModelInfo) => !model.is_recommended)
-            .sort(
-              (a: ModelInfo, b: ModelInfo) =>
-                Number(a.size_mb) - Number(b.size_mb),
-            )
-            .map((model: ModelInfo) => (
+            .filter((model) => !model.is_downloaded && !model.is_recommended)
+            .sort((a, b) => a.size_mb - b.size_mb)
+            .map((model) => (
               <ModelCard
                 key={model.id}
                 model={model}

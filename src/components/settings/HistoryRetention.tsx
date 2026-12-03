@@ -8,19 +8,11 @@ import { SettingContainer } from "../ui/SettingContainer";
 const COUNT_LIMITS = [3, 10, 25, 100];
 const COUNT_PREFIX = "count:";
 
-interface HistoryRetentionProps {
-  descriptionMode?: "inline" | "tooltip";
-  grouped?: boolean;
-}
-
 /**
  * One control for how much history to keep. "Last N" options set
  * history_limit with the preserve_limit period; the others set the period.
  */
-export const HistoryRetention: React.FC<HistoryRetentionProps> = ({
-  descriptionMode = "tooltip",
-  grouped = false,
-}) => {
+export const HistoryRetention: React.FC = () => {
   const { t } = useTranslation();
   const { getSetting, updateSetting, isUpdating } = useSettings();
 
@@ -67,8 +59,6 @@ export const HistoryRetention: React.FC<HistoryRetentionProps> = ({
     <SettingContainer
       title={t("settings.advanced.historyRetention.title")}
       description={t("settings.advanced.historyRetention.description")}
-      descriptionMode={descriptionMode}
-      grouped={grouped}
     >
       <Dropdown
         options={options}

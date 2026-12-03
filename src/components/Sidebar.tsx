@@ -22,21 +22,17 @@ const MAC_SYMBOLS: Record<string, string> = {
   shift: "⇧",
   ctrl: "⌃",
   control: "⌃",
-  fn: "fn",
 };
 
 /** Compact shortcut string using macOS symbols when applicable. */
 const formatCompactShortcut = (binding: string, osType: OSType): string => {
   if (!binding) return "";
-  if (osType !== "macos") return formatKeyCombination(binding, osType);
+  if (osType !== "macos") return formatKeyCombination(binding);
 
   return binding
     .split("+")
     .map((part) => {
-      const key = part
-        .trim()
-        .replace(/_(left|right)$/, "")
-        .toLowerCase();
+      const key = part.trim().toLowerCase();
       return MAC_SYMBOLS[key] ?? key.charAt(0).toUpperCase() + key.slice(1);
     })
     .join(" ");

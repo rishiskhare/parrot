@@ -1,10 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  getKeyName,
-  formatKeyCombination,
-  normalizeKey,
-} from "../../lib/utils/keyboard";
+import { getKeyName, formatKeyCombination } from "../../lib/utils/keyboard";
 import { ResetButton } from "../ui/ResetButton";
 import { SettingContainer } from "../ui/SettingContainer";
 import { useSettings } from "../../hooks/useSettings";
@@ -13,18 +9,12 @@ import { commands } from "@/bindings";
 import { toast } from "sonner";
 
 interface ShortcutInputProps {
-  descriptionMode?: "inline" | "tooltip";
-  grouped?: boolean;
   shortcutId: string;
-  disabled?: boolean;
   allowDisable?: boolean;
 }
 
 export const ShortcutInput: React.FC<ShortcutInputProps> = ({
-  descriptionMode = "tooltip",
-  grouped = false,
   shortcutId,
-  disabled = false,
   allowDisable = false,
 }) => {
   const { t } = useTranslation();
@@ -32,20 +22,40 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
     useSettings();
   const [keyPressed, setKeyPressed] = useState<string[]>([]);
   const [recordedKeys, setRecordedKeys] = useState<string[]>([]);
-  const [editingShortcutId, setEditingShortcutId] = useState<string | null>(
-    null,
-  );
+  const [isRecording, setIsRecording] = useState(false);
   const [originalBinding, setOriginalBinding] = useState<string>("");
-  const shortcutRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
+  const recordingRef = useRef<HTMLDivElement>(null);
   const osType = useOsType();
 
   const bindings = getSetting("bindings") || {};
 
+  const stopRecording = () => {
+    setIsRecording(false);
+    setKeyPressed([]);
+    setRecordedKeys([]);
+    setOriginalBinding("");
+  };
+
   useEffect(() => {
-    // Only add event listeners when we're in editing mode
-    if (editingShortcutId === null) return;
+    // Only add event listeners while recording
+    if (!isRecording) return;
 
     let cleanup = false;
+
+    // Cancels recording and restores the shortcut it started from.
+    const cancelRecording = async () => {
+      if (originalBinding) {
+        try {
+          await updateBinding(shortcutId, originalBinding);
+        } catch (error) {
+          console.error("Failed to restore original binding:", error);
+          toast.error(t("settings.general.shortcut.errors.restore"));
+        }
+      } else {
+        await commands.resumeBinding(shortcutId).catch(console.error);
+      }
+      stopRecording();
+    };
 
     // Keyboard event listeners
     const handleKeyDown = async (e: KeyboardEvent) => {
@@ -59,28 +69,12 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
         !e.metaKey &&
         keyPressed.length === 0
       ) {
-        // Cancel recording and restore original binding
-        if (editingShortcutId && originalBinding) {
-          try {
-            await updateBinding(editingShortcutId, originalBinding);
-          } catch (error) {
-            console.error("Failed to restore original binding:", error);
-            toast.error(t("settings.general.shortcut.errors.restore"));
-          }
-        } else if (editingShortcutId) {
-          await commands.resumeBinding(editingShortcutId).catch(console.error);
-        }
-        setEditingShortcutId(null);
-        setKeyPressed([]);
-        setRecordedKeys([]);
-        setOriginalBinding("");
+        await cancelRecording();
         return;
       }
       e.preventDefault();
 
-      // Get the key with OS-specific naming and normalize it
-      const rawKey = getKeyName(e, osType);
-      const key = normalizeKey(rawKey);
+      const key = getKeyName(e, osType);
 
       if (!keyPressed.includes(key)) {
         setKeyPressed((prev) => [...prev, key]);
@@ -95,9 +89,7 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
       if (cleanup) return;
       e.preventDefault();
 
-      // Get the key with OS-specific naming and normalize it
-      const rawKey = getKeyName(e, osType);
-      const key = normalizeKey(rawKey);
+      const key = getKeyName(e, osType);
 
       // Remove from currently pressed keys
       setKeyPressed((prev) => prev.filter((k) => k !== key));
@@ -120,7 +112,7 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
           "win",
           "windows",
         ];
-        const sortedKeys = recordedKeys.sort((a, b) => {
+        const sortedKeys = [...recordedKeys].sort((a, b) => {
           const aIsModifier = modifiers.includes(a.toLowerCase());
           const bIsModifier = modifiers.includes(b.toLowerCase());
           if (aIsModifier && !bIsModifier) return -1;
@@ -129,57 +121,36 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
         });
         const newShortcut = sortedKeys.join("+");
 
-        if (editingShortcutId && bindings[editingShortcutId]) {
-          try {
-            await updateBinding(editingShortcutId, newShortcut);
-          } catch (error) {
-            console.error("Failed to change binding:", error);
-            toast.error(
-              t("settings.general.shortcut.errors.set", {
-                error: String(error),
-              }),
-            );
+        try {
+          await updateBinding(shortcutId, newShortcut);
+        } catch (error) {
+          console.error("Failed to change binding:", error);
+          toast.error(
+            t("settings.general.shortcut.errors.set", {
+              error: String(error),
+            }),
+          );
 
-            // Reset to original binding on error
-            if (originalBinding) {
-              try {
-                await updateBinding(editingShortcutId, originalBinding);
-              } catch (resetError) {
-                console.error("Failed to reset binding:", resetError);
-                toast.error(t("settings.general.shortcut.errors.reset"));
-              }
+          // Reset to original binding on error
+          if (originalBinding) {
+            try {
+              await updateBinding(shortcutId, originalBinding);
+            } catch (resetError) {
+              console.error("Failed to reset binding:", resetError);
+              toast.error(t("settings.general.shortcut.errors.reset"));
             }
           }
-
-          // Exit editing mode and reset states
-          setEditingShortcutId(null);
-          setKeyPressed([]);
-          setRecordedKeys([]);
-          setOriginalBinding("");
         }
+        stopRecording();
       }
     };
 
-    // Add click outside handler
+    // Clicking outside cancels recording.
     const handleClickOutside = async (e: MouseEvent) => {
       if (cleanup) return;
-      const activeElement = shortcutRefs.current.get(editingShortcutId);
-      if (activeElement && !activeElement.contains(e.target as Node)) {
-        // Cancel shortcut recording and restore original binding
-        if (editingShortcutId && originalBinding) {
-          try {
-            await updateBinding(editingShortcutId, originalBinding);
-          } catch (error) {
-            console.error("Failed to restore original binding:", error);
-            toast.error(t("settings.general.shortcut.errors.restore"));
-          }
-        } else if (editingShortcutId) {
-          commands.resumeBinding(editingShortcutId).catch(console.error);
-        }
-        setEditingShortcutId(null);
-        setKeyPressed([]);
-        setRecordedKeys([]);
-        setOriginalBinding("");
+      const element = recordingRef.current;
+      if (element && !element.contains(e.target as Node)) {
+        await cancelRecording();
       }
     };
 
@@ -196,23 +167,23 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
   }, [
     keyPressed,
     recordedKeys,
-    editingShortcutId,
-    bindings,
+    isRecording,
+    shortcutId,
     originalBinding,
     updateBinding,
     osType,
   ]);
 
   // Start recording a new shortcut
-  const startRecording = async (id: string) => {
-    if (editingShortcutId === id) return; // Already editing this shortcut
+  const startRecording = async () => {
+    if (isRecording) return;
 
     // Suspend current binding to avoid firing while recording
-    await commands.suspendBinding(id).catch(console.error);
+    await commands.suspendBinding(shortcutId).catch(console.error);
 
     // Store the original binding to restore if canceled
-    setOriginalBinding(bindings[id]?.current_binding || "");
-    setEditingShortcutId(id);
+    setOriginalBinding(bindings[shortcutId]?.current_binding || "");
+    setIsRecording(true);
     setKeyPressed([]);
     setRecordedKeys([]);
   };
@@ -223,61 +194,13 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
       return t("settings.general.shortcut.pressKeys");
 
     // Use the same formatting as the display to ensure consistency
-    return formatKeyCombination(recordedKeys.join("+"), osType);
+    return formatKeyCombination(recordedKeys.join("+"));
   };
 
-  // Store references to shortcut elements
-  const setShortcutRef = (id: string, ref: HTMLDivElement | null) => {
-    shortcutRefs.current.set(id, ref);
-  };
-
-  // If still loading, show loading state
-  if (isLoading) {
-    return (
-      <SettingContainer
-        title={t("settings.general.shortcut.title")}
-        description={t("settings.general.shortcut.description")}
-        descriptionMode={descriptionMode}
-        grouped={grouped}
-      >
-        <div className="text-sm text-mid-gray">
-          {t("settings.general.shortcut.loading")}
-        </div>
-      </SettingContainer>
-    );
-  }
-
-  // If no bindings are loaded, show empty state
-  if (Object.keys(bindings).length === 0) {
-    return (
-      <SettingContainer
-        title={t("settings.general.shortcut.title")}
-        description={t("settings.general.shortcut.description")}
-        descriptionMode={descriptionMode}
-        grouped={grouped}
-      >
-        <div className="text-sm text-mid-gray">
-          {t("settings.general.shortcut.none")}
-        </div>
-      </SettingContainer>
-    );
-  }
-
+  // Settings loading always adds missing default bindings, so `binding` only
+  // stays undefined until settings have loaded.
   const binding = bindings[shortcutId];
-  if (!binding) {
-    return (
-      <SettingContainer
-        title={t("settings.general.shortcut.title")}
-        description={t("settings.general.shortcut.notFound")}
-        descriptionMode={descriptionMode}
-        grouped={grouped}
-      >
-        <div className="text-sm text-mid-gray">
-          {t("settings.general.shortcut.none")}
-        </div>
-      </SettingContainer>
-    );
-  }
+  if (isLoading || !binding) return null;
 
   // Get translated name and description for the binding
   const translatedName = t(
@@ -304,18 +227,14 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
     <SettingContainer
       title={translatedName}
       description={translatedDescription}
-      descriptionMode={descriptionMode}
-      grouped={grouped}
-      disabled={disabled}
-      layout="horizontal"
       className={allowDisable ? "min-h-[46px]" : undefined}
     >
       <div className="flex items-center space-x-2 min-h-7">
         {!isShortcutDisabled && (
           <div className="flex items-center space-x-1">
-            {editingShortcutId === shortcutId ? (
+            {isRecording ? (
               <div
-                ref={(ref) => setShortcutRef(shortcutId, ref)}
+                ref={recordingRef}
                 className="px-2 py-1 text-sm font-semibold border border-logo-primary bg-logo-primary/30 rounded-md"
               >
                 {formatCurrentKeys()}
@@ -323,9 +242,9 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
             ) : (
               <div
                 className="px-2 py-1 text-sm font-semibold bg-mid-gray/10 border border-mid-gray/80 hover:bg-logo-primary/10 rounded-md cursor-pointer hover:border-logo-primary"
-                onClick={() => startRecording(shortcutId)}
+                onClick={startRecording}
               >
-                {formatKeyCombination(binding.current_binding, osType)}
+                {formatKeyCombination(binding.current_binding)}
               </div>
             )}
             <ResetButton

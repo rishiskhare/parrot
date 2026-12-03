@@ -2,29 +2,23 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import { Play, Pause } from "lucide-react";
 
 interface AudioPlayerProps {
-  /** Audio source URL. If not provided, onLoadRequest must be provided. */
-  src?: string;
-  /** Called when play is clicked and no src is loaded yet. Should return the audio URL. */
-  onLoadRequest?: () => Promise<string | null>;
+  /** Called on the first play. Returns the audio URL, or null if it can't load. */
+  onLoadRequest: () => Promise<string | null>;
   className?: string;
-  autoPlay?: boolean;
 }
 
 export const AudioPlayer: React.FC<AudioPlayerProps> = ({
-  src: initialSrc,
   onLoadRequest,
   className = "",
-  autoPlay = false,
 }) => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(initialSrc ?? null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement>(null);
-  const src = loadedSrc;
   const animationRef = useRef<number>();
   const dragTimeRef = useRef<number>(0);
 
@@ -107,28 +101,6 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     };
   }, []);
 
-  // Auto-play when src becomes available (via onLoadRequest or autoPlay prop)
-  const prevLoadedSrc = useRef<string | null>(null);
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-
-    // Play when loadedSrc changes from null to a value (lazy load case)
-    if (loadedSrc && !prevLoadedSrc.current && onLoadRequest) {
-      audio.play().catch((error) => {
-        console.error("Auto-play failed:", error);
-      });
-    }
-    // Or when autoPlay is set with initial src
-    else if (autoPlay && initialSrc && !prevLoadedSrc.current) {
-      audio.play().catch((error) => {
-        console.error("Auto-play failed:", error);
-      });
-    }
-
-    prevLoadedSrc.current = loadedSrc;
-  }, [loadedSrc, autoPlay, initialSrc, onLoadRequest]);
-
   // Global drag handlers
   const handleMouseUp = useCallback(() => {
     if (isDragging) {
@@ -169,17 +141,20 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     try {
       if (isPlaying) {
         audio.pause();
+      } else if (loadedSrc) {
+        await audio.play();
       } else {
-        // If no src loaded yet, request it
-        if (!src && onLoadRequest) {
-          setIsLoading(true);
-          const newSrc = await onLoadRequest();
+        // Load the audio on the first play.
+        setIsLoading(true);
+        let newSrc: string | null;
+        try {
+          newSrc = await onLoadRequest();
+        } finally {
           setIsLoading(false);
-          if (newSrc) {
-            setLoadedSrc(newSrc);
-            // Playback will be triggered by the useEffect watching loadedSrc
-          }
-        } else if (src) {
+        }
+        if (newSrc) {
+          audio.src = newSrc;
+          setLoadedSrc(newSrc);
           await audio.play();
         }
       }
@@ -229,7 +204,9 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   return (
     <div className={`flex items-center gap-3 ${className}`}>
-      <audio ref={audioRef} src={src ?? undefined} preload="metadata" />
+      {/* `src` is set in togglePlay; also passing it here would make React set
+          it again on re-render, which restarts loading and aborts play(). */}
+      <audio ref={audioRef} preload="metadata" />
 
       <button
         onClick={togglePlay}

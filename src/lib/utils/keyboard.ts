@@ -37,22 +37,12 @@ export const getKeyName = (
       return code.replace("Numpad", "numpad ").toLowerCase();
     }
 
-    // Handle modifier keys - OS-specific naming
+    // Modifier names follow the OS: option/command on macOS, alt/super elsewhere.
     const getModifierName = (baseModifier: string): string => {
-      switch (baseModifier) {
-        case "shift":
-          return "shift";
-        case "ctrl":
-          return osType === "macos" ? "ctrl" : "ctrl";
-        case "alt":
-          return osType === "macos" ? "option" : "alt";
-        case "meta":
-          // Windows key on Windows/Linux, Command key on Mac
-          if (osType === "macos") return "command";
-          return "super";
-        default:
-          return baseModifier;
-      }
+      if (baseModifier === "alt") return osType === "macos" ? "option" : "alt";
+      if (baseModifier === "meta")
+        return osType === "macos" ? "command" : "super";
+      return baseModifier;
     };
 
     const modifierMap: Record<string, string> = {
@@ -158,8 +148,6 @@ export const getKeyName = (
  * Capitalize a key name for display (e.g. "space" -> "Space", "f1" -> "F1")
  */
 const capitalizeKey = (key: string): string => {
-  // fn key: keep lowercase
-  if (key === "fn") return "fn";
   // Function keys: f1 -> F1
   if (/^f\d+$/.test(key)) return key.toUpperCase();
   // Single char: a -> A
@@ -169,50 +157,13 @@ const capitalizeKey = (key: string): string => {
 };
 
 /**
- * Format a single key part for display.
- * Handles _left/_right suffixes and capitalizes names.
- * e.g. "shift_left" -> "Left Shift", "option" -> "Option", "space" -> "Space"
+ * Formats a saved shortcut like "option+shift+space" for display as
+ * "Option + Shift + Space".
  */
-const formatKeyPart = (part: string): string => {
-  const trimmed = part.trim();
-  if (!trimmed) return "";
-
-  if (trimmed.endsWith("_left")) {
-    const name = trimmed.slice(0, -5);
-    return `Left ${capitalizeKey(name)}`;
-  }
-  if (trimmed.endsWith("_right")) {
-    const name = trimmed.slice(0, -6);
-    return `Right ${capitalizeKey(name)}`;
-  }
-
-  return capitalizeKey(trimmed);
-};
-
-/**
- * Get display-friendly key combination string for the current OS
- * Formats raw hotkey strings like "option_left+shift+space" into
- * human-readable form like "Left Option + Shift + Space"
- */
-export const formatKeyCombination = (
-  combination: string,
-  _osType: OSType,
-): string => {
+export const formatKeyCombination = (combination: string): string => {
   if (!combination) return "";
-  return combination.split("+").map(formatKeyPart).join(" + ");
-};
-
-/**
- * Normalize modifier keys to handle left/right variants
- */
-export const normalizeKey = (key: string): string => {
-  // Handle left/right variants of modifier keys
-  if (key.startsWith("left ") || key.startsWith("right ")) {
-    const parts = key.split(" ");
-    if (parts.length === 2) {
-      // Return just the modifier name without left/right prefix
-      return parts[1];
-    }
-  }
-  return key;
+  return combination
+    .split("+")
+    .map((part) => capitalizeKey(part.trim()))
+    .join(" + ");
 };

@@ -17,21 +17,21 @@ export const AdvancedSettings: React.FC = () => {
   return (
     <div className="max-w-3xl w-full mx-auto space-y-6">
       <SettingsGroup title={t("settings.advanced.groups.app")}>
-        <StartHidden descriptionMode="tooltip" grouped={true} />
-        <AutostartToggle descriptionMode="tooltip" grouped={true} />
-        <ShowTrayIcon descriptionMode="tooltip" grouped={true} />
-        <ShowOverlay descriptionMode="tooltip" grouped={true} />
-        <ModelUnloadTimeoutSetting descriptionMode="tooltip" grouped={true} />
-        <UpdateChecksToggle descriptionMode="tooltip" grouped={true} />
-        <LogLevelSelector grouped={true} />
+        <StartHidden />
+        <AutostartToggle />
+        <ShowTrayIcon />
+        <ShowOverlay />
+        <ModelUnloadTimeoutSetting />
+        <UpdateChecksToggle />
+        <LogLevelSelector />
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.advanced.groups.speech")}>
-        <TtsSpeed descriptionMode="tooltip" grouped={true} />
+        <TtsSpeed />
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.advanced.groups.history")}>
-        <HistoryRetention descriptionMode="tooltip" grouped={true} />
+        <HistoryRetention />
       </SettingsGroup>
     </div>
   );

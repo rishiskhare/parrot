@@ -5,7 +5,6 @@ import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { checkAccessibilityPermission } from "tauri-plugin-macos-permissions-api";
 import "./App.css";
-import AccessibilityPermissions from "./components/AccessibilityPermissions";
 import Footer from "./components/footer";
 import Onboarding, { AccessibilityOnboarding } from "./components/onboarding";
 import { Sidebar, SidebarSection, SECTIONS_CONFIG } from "./components/Sidebar";
@@ -163,7 +162,6 @@ function App() {
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="flex-1 overflow-y-auto">
             <div className="flex flex-col items-center p-4 gap-4">
-              <AccessibilityPermissions />
               {renderSettingsContent(currentSection)}
             </div>
           </div>

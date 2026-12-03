@@ -19,7 +19,7 @@
     },
     "permissions": {
       "title": "Permissions Required",
-      "description": "Parrot needs a couple of permissions to work properly.",
+      "description": "Parrot needs one permission to work.",
       "accessibility": {
         "title": "Accessibility Access",
         "description": "Required to copy the text you select so Parrot can read it aloud."
@@ -39,6 +39,7 @@
     "noModelsAvailable": "No models available",
     "downloading": "Downloading {{percentage}}%",
     "downloadingMultiple": "Downloading {{count}} models...",
+    "downloadingGeneric": "Downloading...",
     "modelReady": "Model Ready",
     "loading": "Loading {{modelName}}...",
     "loadingGeneric": "Loading...",
@@ -74,11 +75,6 @@
     "general": {
       "title": "General",
       "shortcut": {
-        "title": "Parrot Shortcuts",
-        "description": "Configure keyboard shortcuts for text-to-speech",
-        "loading": "Loading shortcuts...",
-        "none": "No shortcuts configured",
-        "notFound": "Shortcut not found",
         "pressKeys": "Press keys...",
         "bindings": {
           "speak": {
@@ -99,8 +95,6 @@
       "language": {
         "title": "Language",
         "description": "Select the language for text-to-speech synthesis.",
-        "searchPlaceholder": "Search languages...",
-        "noResults": "No languages found",
         "auto": "Use System Language"
       }
     },
@@ -181,7 +175,8 @@
       "copyToClipboard": "Copy text to clipboard",
       "save": "Save entry",
       "unsave": "Remove from saved",
-      "delete": "Delete entry"
+      "delete": "Delete entry",
+      "deleteFailed": "Failed to delete entry. Please try again."
     },
     "debug": {
       "logDirectory": {
@@ -233,13 +228,11 @@
     "checkForUpdates": "Check for updates"
   },
   "common": {
+    "selectOption": "Select an option...",
+    "reset": "Reset to default",
     "delete": "Delete",
     "open": "Open",
     "noOptionsFound": "No options found"
-  },
-  "accessibility": {
-    "permissionsDescription": "Parrot needs accessibility permissions to function properly.",
-    "openSettings": "Open System Settings"
   },
   "errors": {
     "loadDirectory": "Error loading directory: {{error}}"

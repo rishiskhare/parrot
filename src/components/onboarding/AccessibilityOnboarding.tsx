@@ -6,8 +6,6 @@ import {
   requestAccessibilityPermission,
 } from "tauri-plugin-macos-permissions-api";
 import { toast } from "sonner";
-import { commands } from "@/bindings";
-import { useSettingsStore } from "@/stores/settingsStore";
 import ParrotTextLogo from "../icons/ParrotTextLogo";
 import { Keyboard, Check, Loader2 } from "lucide-react";
 
@@ -21,9 +19,6 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
   onComplete,
 }) => {
   const { t } = useTranslation();
-  const refreshOutputDevices = useSettingsStore(
-    (state) => state.refreshOutputDevices,
-  );
   const [isMacOS, setIsMacOS] = useState<boolean | null>(null);
   const [accessibilityStatus, setAccessibilityStatus] =
     useState<PermissionStatus>("checking");
@@ -44,28 +39,13 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
       return;
     }
 
-    // On macOS, check accessibility permission
+    // On macOS, check accessibility permission. App.tsx initializes input,
+    // shortcuts and output devices once onboarding completes.
     const checkInitial = async () => {
       try {
         const accessibilityGranted = await checkAccessibilityPermission();
-
-        // If accessibility is granted, initialize Enigo and shortcuts
-        if (accessibilityGranted) {
-          try {
-            await Promise.all([
-              commands.initializeEnigo(),
-              commands.initializeShortcuts(),
-            ]);
-          } catch (e) {
-            console.warn("Failed to initialize after permission grant:", e);
-          }
-        }
-
         setAccessibilityStatus(accessibilityGranted ? "granted" : "needed");
-
-        // If already granted, refresh output devices and skip ahead
         if (accessibilityGranted) {
-          await refreshOutputDevices();
           timeoutRef.current = setTimeout(() => onComplete(), 300);
         }
       } catch (error) {
@@ -76,7 +56,7 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
     };
 
     checkInitial();
-  }, [onComplete, refreshOutputDevices, t]);
+  }, [onComplete, t]);
 
   // Polling for permission after user clicks a button
   const startPolling = useCallback(() => {
@@ -86,24 +66,13 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
       try {
         const accessibilityGranted = await checkAccessibilityPermission();
 
-        if (accessibilityGranted && accessibilityStatus !== "granted") {
-          setAccessibilityStatus("granted");
-          // Initialize Enigo and shortcuts when accessibility is granted
-          Promise.all([
-            commands.initializeEnigo(),
-            commands.initializeShortcuts(),
-          ]).catch((e) => {
-            console.warn("Failed to initialize after permission grant:", e);
-          });
-        }
-
-        // If granted, stop polling, refresh output devices, and proceed
+        // If granted, stop polling, show the success screen and proceed
         if (accessibilityGranted) {
+          setAccessibilityStatus("granted");
           if (pollingRef.current) {
             clearInterval(pollingRef.current);
             pollingRef.current = null;
           }
-          await refreshOutputDevices();
           timeoutRef.current = setTimeout(() => onComplete(), 500);
         }
 
@@ -123,7 +92,7 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
         }
       }
     }, 1000);
-  }, [onComplete, refreshOutputDevices, t, accessibilityStatus]);
+  }, [onComplete, t]);
 
   // Cleanup polling and timeouts on unmount
   useEffect(() => {
