@@ -248,7 +248,7 @@ fn initialize_core_logic(
     app_handle.manage(tray);
 
     // Initialize tray menu with idle state
-    utils::update_tray_menu(app_handle);
+    tray::update_tray_menu(app_handle);
 
     // Refresh tray menu when model state changes (e.g., to update "Unload Model" enabled state)
     let app_handle_for_listener = app_handle.clone();
@@ -275,7 +275,7 @@ fn initialize_core_logic(
     }
 
     // Create the speaking overlay window (hidden by default)
-    utils::create_speaking_overlay(app_handle);
+    overlay::create_speaking_overlay(app_handle);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -435,7 +435,7 @@ pub fn run() {
             tauri::WindowEvent::ThemeChanged(theme) => {
                 log::info!("Theme changed to: {:?}", theme);
                 // Update tray icon to match new theme, maintaining idle state
-                utils::change_tray_icon(window.app_handle());
+                tray::change_tray_icon(window.app_handle());
             }
             _ => {}
         })

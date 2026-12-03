@@ -245,6 +245,11 @@ fn default_tts_speed() -> f32 {
 
 pub const SETTINGS_STORE_PATH: &str = "settings_store.json";
 
+/// Shortcut binding IDs. They're keys in the saved settings file, so renaming
+/// one would drop the shortcut a user has set.
+pub const SPEAK_BINDING: &str = "speak";
+pub const PLAY_PAUSE_BINDING: &str = "play_pause";
+
 pub fn get_default_settings() -> AppSettings {
     #[cfg(target_os = "windows")]
     let default_shortcut = "ctrl+space";
@@ -257,9 +262,9 @@ pub fn get_default_settings() -> AppSettings {
 
     let mut bindings = HashMap::new();
     bindings.insert(
-        "speak".to_string(),
+        SPEAK_BINDING.to_string(),
         ShortcutBinding {
-            id: "speak".to_string(),
+            id: SPEAK_BINDING.to_string(),
             name: "Read Aloud Shortcut".to_string(),
             description: "Read the selected text aloud. Press again to stop.".to_string(),
             default_binding: default_shortcut.to_string(),
@@ -272,9 +277,9 @@ pub fn get_default_settings() -> AppSettings {
     let default_play_pause_binding = "alt+p";
 
     bindings.insert(
-        "play_pause".to_string(),
+        PLAY_PAUSE_BINDING.to_string(),
         ShortcutBinding {
-            id: "play_pause".to_string(),
+            id: PLAY_PAUSE_BINDING.to_string(),
             name: "Play/Pause Shortcut".to_string(),
             description: "Pause or resume speech playback.".to_string(),
             default_binding: default_play_pause_binding.to_string(),

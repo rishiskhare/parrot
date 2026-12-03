@@ -16,11 +16,11 @@ use tts_rs::engines::kokoro::phonemizer::voice_lang;
 
 use crate::managers::history::HistoryManager;
 use crate::managers::model::{EngineType, ModelManager};
-use crate::settings::{get_settings, ModelUnloadTimeout};
-use crate::text_normalization::normalize_text_for_tts;
-use crate::utils::{
+use crate::overlay::{
     hide_speaking_overlay, show_overlay_caption, show_processing_overlay, show_speaking_overlay,
 };
+use crate::settings::{get_settings, ModelUnloadTimeout};
+use crate::text_normalization::normalize_text_for_tts;
 
 /// The built-in default model.
 pub const MODEL_ID: &str = "kokoro";

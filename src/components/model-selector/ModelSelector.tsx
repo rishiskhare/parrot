@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { commands } from "@/bindings";
-import { getTranslatedModelName } from "../../lib/utils/modelTranslation";
 import { useModelStore } from "../../stores/modelStore";
 import ModelStatusButton from "./ModelStatusButton";
 import ModelDropdown from "./ModelDropdown";
@@ -23,11 +22,7 @@ type ModelStatus =
   | "unloaded"
   | "none";
 
-interface ModelSelectorProps {
-  onError?: (error: string) => void;
-}
-
-const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
+const ModelSelector: React.FC = () => {
   const { t } = useTranslation();
   const { models, currentModel, downloadProgress, downloadStats, selectModel } =
     useModelStore();
@@ -55,14 +50,14 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
           }
         } catch {
           setModelStatus("error");
-          setModelError("Failed to check model status");
+          setModelError(t("modelSelector.statusCheckFailed"));
         }
       } else {
         setModelStatus("none");
       }
     };
     checkStatus();
-  }, [currentModel]);
+  }, [currentModel, t]);
 
   useEffect(() => {
     // Listen for model loading lifecycle events
@@ -82,7 +77,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
             break;
           case "loading_failed":
             setModelStatus("error");
-            setModelError(error || "Failed to load model");
+            setModelError(error || t("modelSelector.loadFailed"));
             setPendingModelId(null);
             break;
           case "unloaded":
@@ -136,7 +131,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
       modelStateUnlisten.then((fn) => fn());
       downloadCompleteUnlisten.then((fn) => fn());
     };
-  }, [selectModel]);
+  }, [selectModel, t]);
 
   const handleModelSelect = async (modelId: string) => {
     setPendingModelId(modelId);
@@ -146,8 +141,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
     if (!success) {
       setPendingModelId(null);
       setModelStatus("error");
-      setModelError("Failed to switch model");
-      onError?.("Failed to switch model");
+      setModelError(t("modelSelector.switchFailed"));
     }
   };
 
@@ -172,27 +166,19 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
 
     switch (modelStatus) {
       case "ready":
-        return currentModelInfo
-          ? getTranslatedModelName(currentModelInfo, t)
-          : t("modelSelector.modelReady");
+        return currentModelInfo?.name ?? t("modelSelector.modelReady");
       case "loading":
         return currentModelInfo
-          ? t("modelSelector.loading", {
-              modelName: getTranslatedModelName(currentModelInfo, t),
-            })
+          ? t("modelSelector.loading", { modelName: currentModelInfo.name })
           : t("modelSelector.loadingGeneric");
       case "error":
         return modelError || t("modelSelector.modelError");
       case "unloaded":
-        return currentModelInfo
-          ? getTranslatedModelName(currentModelInfo, t)
-          : t("modelSelector.modelUnloaded");
+        return currentModelInfo?.name ?? t("modelSelector.modelUnloaded");
       case "none":
         return t("modelSelector.noModelDownloadRequired");
       default:
-        return currentModelInfo
-          ? getTranslatedModelName(currentModelInfo, t)
-          : t("modelSelector.modelUnloaded");
+        return currentModelInfo?.name ?? t("modelSelector.modelUnloaded");
     }
   };
 

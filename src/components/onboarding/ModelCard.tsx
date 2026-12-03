@@ -1,19 +1,8 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Check,
-  Download,
-  Globe,
-  Languages,
-  Loader2,
-  Trash2,
-} from "lucide-react";
+import { Check, Download, Globe, Loader2, Trash2 } from "lucide-react";
 import type { ModelInfo } from "@/bindings";
 import { formatModelSize } from "../../lib/utils/format";
-import {
-  getTranslatedModelDescription,
-  getTranslatedModelName,
-} from "../../lib/utils/modelTranslation";
 import { LANGUAGES } from "../../lib/constants/languages";
 import Badge from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -73,10 +62,6 @@ const ModelCard: React.FC<ModelCardProps> = ({
   const isClickable =
     status === "available" || status === "active" || status === "downloadable";
 
-  // Get translated model name and description
-  const displayName = getTranslatedModelName(model, t);
-  const displayDescription = getTranslatedModelDescription(model, t);
-
   const baseClasses =
     "flex flex-col rounded-xl px-4 py-3 gap-2 text-left transition-all duration-200";
 
@@ -134,7 +119,7 @@ const ModelCard: React.FC<ModelCardProps> = ({
             <h3
               className={`text-base font-semibold text-text ${isClickable ? "group-hover:text-logo-primary" : ""} transition-colors`}
             >
-              {displayName}
+              {model.name}
             </h3>
             {showRecommended && model.is_recommended && (
               <Badge variant="primary">{t("onboarding.recommended")}</Badge>
@@ -153,7 +138,7 @@ const ModelCard: React.FC<ModelCardProps> = ({
             )}
           </div>
           <p className="text-text/60 text-sm leading-relaxed">
-            {displayDescription}
+            {model.description}
           </p>
         </div>
         {(model.accuracy_score > 0 || model.speed_score > 0) && (
@@ -208,7 +193,7 @@ const ModelCard: React.FC<ModelCardProps> = ({
             variant="ghost"
             size="sm"
             onClick={handleDelete}
-            title={t("modelSelector.deleteModel", { modelName: displayName })}
+            title={t("modelSelector.deleteModel", { modelName: model.name })}
             className="flex items-center gap-1.5 ml-auto text-logo-primary/85 hover:text-logo-primary hover:bg-logo-primary/10"
           >
             <Trash2 className="w-3.5 h-3.5" />

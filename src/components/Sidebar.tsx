@@ -49,7 +49,6 @@ interface IconProps {
   height?: number | string;
   size?: number | string;
   className?: string;
-  [key: string]: any;
 }
 
 interface SectionConfig {

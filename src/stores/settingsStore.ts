@@ -1,6 +1,10 @@
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
-import type { AppSettings as Settings, AudioDevice } from "@/bindings";
+import type {
+  AppSettings as Settings,
+  AudioDevice,
+  LogLevel,
+} from "@/bindings";
 import { commands } from "@/bindings";
 
 interface SettingsStore {
@@ -67,7 +71,7 @@ const settingUpdaters: {
   model_unload_timeout: (value) =>
     commands.changeModelUnloadTimeoutSetting(value as string),
   history_limit: (value) => commands.updateHistoryLimit(value as number),
-  log_level: (value) => commands.setLogLevel(value as any),
+  log_level: (value) => commands.setLogLevel(value as LogLevel),
   show_tray_icon: (value) =>
     commands.changeShowTrayIconSetting(value as boolean),
   tts_speed: (value) => commands.changeTtsSpeedSetting(value as number),
@@ -171,7 +175,7 @@ export const useSettingsStore = create<SettingsStore>()(
       if (defaultSettings) {
         const defaultValue = defaultSettings[key];
         if (defaultValue !== undefined) {
-          await get().updateSetting(key, defaultValue as any);
+          await get().updateSetting(key, defaultValue as Settings[typeof key]);
         }
       }
     },

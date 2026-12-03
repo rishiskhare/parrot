@@ -132,7 +132,7 @@ impl HandyKeysState {
                         binding_id, hotkey_string, event.state
                     );
                     let is_pressed = event.state == HotkeyState::Pressed;
-                    handle_shortcut_event(&app, binding_id, hotkey_string, is_pressed);
+                    handle_shortcut_event(&app, binding_id, is_pressed);
                 }
             }
 
@@ -430,7 +430,7 @@ pub fn init_shortcuts(app: &AppHandle) -> Result<(), String> {
 
     // Register all bindings except dynamically-managed ones
     for (id, default_binding) in default_bindings {
-        if id == "play_pause" {
+        if id == settings::PLAY_PAUSE_BINDING {
             continue;
         }
 
@@ -465,7 +465,11 @@ pub fn register_play_pause_shortcut(app: &AppHandle) {
     {
         let app_clone = app.clone();
         tauri::async_runtime::spawn(async move {
-            if let Some(binding) = get_settings(&app_clone).bindings.get("play_pause").cloned() {
+            if let Some(binding) = get_settings(&app_clone)
+                .bindings
+                .get(settings::PLAY_PAUSE_BINDING)
+                .cloned()
+            {
                 if let Some(state) = app_clone.try_state::<HandyKeysState>() {
                     // Ignore error if already registered
                     let _ = state.register(&binding);
@@ -487,7 +491,11 @@ pub fn unregister_play_pause_shortcut(app: &AppHandle) {
     {
         let app_clone = app.clone();
         tauri::async_runtime::spawn(async move {
-            if let Some(binding) = get_settings(&app_clone).bindings.get("play_pause").cloned() {
+            if let Some(binding) = get_settings(&app_clone)
+                .bindings
+                .get(settings::PLAY_PAUSE_BINDING)
+                .cloned()
+            {
                 if let Some(state) = app_clone.try_state::<HandyKeysState>() {
                     let _ = state.unregister(&binding);
                 }

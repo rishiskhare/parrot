@@ -20,7 +20,7 @@ pub fn init_shortcuts(app: &AppHandle) {
 
     // Register all default shortcuts, applying user customizations
     for (id, default_binding) in default_bindings {
-        if id == "play_pause" {
+        if id == settings::PLAY_PAUSE_BINDING {
             continue; // Skip dynamically-managed shortcuts
         }
         let binding = user_settings
@@ -102,14 +102,8 @@ pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<()
     app.global_shortcut()
         .on_shortcut(shortcut, move |app_handle, scut, event| {
             if scut == &shortcut {
-                let shortcut_string = scut.into_string();
                 let is_pressed = event.state == ShortcutState::Pressed;
-                handle_shortcut_event(
-                    app_handle,
-                    &binding_id_for_closure,
-                    &shortcut_string,
-                    is_pressed,
-                );
+                handle_shortcut_event(app_handle, &binding_id_for_closure, is_pressed);
             }
         })
         .map_err(|e| {
@@ -162,7 +156,11 @@ pub fn register_play_pause_shortcut(app: &AppHandle) {
     {
         let app_clone = app.clone();
         tauri::async_runtime::spawn(async move {
-            if let Some(binding) = get_settings(&app_clone).bindings.get("play_pause").cloned() {
+            if let Some(binding) = get_settings(&app_clone)
+                .bindings
+                .get(settings::PLAY_PAUSE_BINDING)
+                .cloned()
+            {
                 // Ignore error if already registered
                 let _ = register_shortcut(&app_clone, binding);
             }
@@ -182,7 +180,11 @@ pub fn unregister_play_pause_shortcut(app: &AppHandle) {
     {
         let app_clone = app.clone();
         tauri::async_runtime::spawn(async move {
-            if let Some(binding) = get_settings(&app_clone).bindings.get("play_pause").cloned() {
+            if let Some(binding) = get_settings(&app_clone)
+                .bindings
+                .get(settings::PLAY_PAUSE_BINDING)
+                .cloned()
+            {
                 let _ = unregister_shortcut(&app_clone, binding);
             }
         });

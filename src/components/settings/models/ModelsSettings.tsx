@@ -6,12 +6,6 @@ import { ModelCard } from "@/components/onboarding";
 import { useModelStore } from "@/stores/modelStore";
 import type { ModelInfo } from "@/bindings";
 
-const SUPPORTED_ENGINE_TYPES: ModelInfo["engine_type"][] = ["Kokoro"];
-
-const isSupportedModel = (model: ModelInfo): boolean => {
-  return SUPPORTED_ENGINE_TYPES.includes(model.engine_type);
-};
-
 export const ModelsSettings: React.FC = () => {
   const { t } = useTranslation();
   const [switchingModelId, setSwitchingModelId] = useState<string | null>(null);
@@ -27,9 +21,6 @@ export const ModelsSettings: React.FC = () => {
     selectModel,
     deleteModel,
   } = useModelStore();
-  const supportedModels = useMemo(() => {
-    return models.filter(isSupportedModel);
-  }, [models]);
 
   const getModelStatus = (modelId: string): ModelCardStatus => {
     if (modelId in downloadingModels) {
@@ -41,7 +32,7 @@ export const ModelsSettings: React.FC = () => {
     if (modelId === currentModel) {
       return "active";
     }
-    const model = supportedModels.find((m: ModelInfo) => m.id === modelId);
+    const model = models.find((m) => m.id === modelId);
     if (model?.is_downloaded) {
       return "available";
     }
@@ -72,7 +63,7 @@ export const ModelsSettings: React.FC = () => {
   };
 
   const handleModelDelete = async (modelId: string) => {
-    const model = supportedModels.find((m: ModelInfo) => m.id === modelId);
+    const model = models.find((m) => m.id === modelId);
     const modelName = model?.name || modelId;
     const isActive = modelId === currentModel;
 
@@ -108,7 +99,7 @@ export const ModelsSettings: React.FC = () => {
     const downloaded: ModelInfo[] = [];
     const available: ModelInfo[] = [];
 
-    for (const model of supportedModels) {
+    for (const model of models) {
       if (model.is_downloaded || model.id in downloadingModels) {
         downloaded.push(model);
       } else {
@@ -127,7 +118,7 @@ export const ModelsSettings: React.FC = () => {
       downloadedModels: downloaded,
       availableModels: available,
     };
-  }, [supportedModels, downloadingModels, currentModel]);
+  }, [models, downloadingModels, currentModel]);
 
   if (loading) {
     return (

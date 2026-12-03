@@ -109,7 +109,7 @@ fn reset_incompatible_bindings(
 fn play_pause_disabled(settings: &settings::AppSettings) -> bool {
     settings
         .bindings
-        .get("play_pause")
+        .get(settings::PLAY_PAUSE_BINDING)
         .is_none_or(|binding| binding.current_binding.eq_ignore_ascii_case("disabled"))
 }
 
@@ -207,7 +207,7 @@ pub fn change_binding(
 
     // Dynamically-managed shortcuts: just update settings without re-registering.
     // They are registered/unregistered based on TTS lifecycle state.
-    if id == "play_pause" {
+    if id == settings::PLAY_PAUSE_BINDING {
         if let Some(mut b) = settings.bindings.get(&id).cloned() {
             b.current_binding = binding;
             settings.bindings.insert(id.clone(), b.clone());
