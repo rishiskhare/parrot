@@ -7,7 +7,6 @@ interface UseSettingsReturn {
   settings: Settings | null;
   isLoading: boolean;
   isUpdating: (key: string) => boolean;
-  audioDevices: AudioDevice[];
   outputDevices: AudioDevice[];
 
   // Actions
@@ -17,7 +16,6 @@ interface UseSettingsReturn {
   ) => Promise<void>;
   resetSetting: (key: keyof Settings) => Promise<void>;
   refreshSettings: () => Promise<void>;
-  refreshAudioDevices: () => Promise<void>;
   refreshOutputDevices: () => Promise<void>;
 
   // Binding-specific actions
@@ -42,12 +40,10 @@ export const useSettings = (): UseSettingsReturn => {
     settings: store.settings,
     isLoading: store.isLoading,
     isUpdating: store.isUpdatingKey,
-    audioDevices: store.audioDevices,
     outputDevices: store.outputDevices,
     updateSetting: store.updateSetting,
     resetSetting: store.resetSetting,
     refreshSettings: store.refreshSettings,
-    refreshAudioDevices: store.refreshAudioDevices,
     refreshOutputDevices: store.refreshOutputDevices,
     updateBinding: store.updateBinding,
     resetBinding: store.resetBinding,

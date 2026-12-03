@@ -8,7 +8,6 @@ interface SettingsStore {
   defaultSettings: Settings | null;
   isLoading: boolean;
   isUpdating: Record<string, boolean>;
-  audioDevices: AudioDevice[];
   outputDevices: AudioDevice[];
 
   // Actions
@@ -20,7 +19,6 @@ interface SettingsStore {
   ) => Promise<void>;
   resetSetting: (key: keyof Settings) => Promise<void>;
   refreshSettings: () => Promise<void>;
-  refreshAudioDevices: () => Promise<void>;
   refreshOutputDevices: () => Promise<void>;
   updateBinding: (id: string, binding: string) => Promise<void>;
   resetBinding: (id: string) => Promise<void>;
@@ -32,7 +30,6 @@ interface SettingsStore {
   setDefaultSettings: (defaultSettings: Settings | null) => void;
   setLoading: (loading: boolean) => void;
   setUpdating: (key: string, updating: boolean) => void;
-  setAudioDevices: (devices: AudioDevice[]) => void;
   setOutputDevices: (devices: AudioDevice[]) => void;
 }
 
@@ -82,7 +79,6 @@ export const useSettingsStore = create<SettingsStore>()(
     defaultSettings: null,
     isLoading: true,
     isUpdating: {},
-    audioDevices: [],
     outputDevices: [],
 
     // Internal setters
@@ -93,7 +89,6 @@ export const useSettingsStore = create<SettingsStore>()(
       set((state) => ({
         isUpdating: { ...state.isUpdating, [key]: updating },
       })),
-    setAudioDevices: (audioDevices) => set({ audioDevices }),
     setOutputDevices: (outputDevices) => set({ outputDevices }),
 
     // Getters
@@ -120,11 +115,6 @@ export const useSettingsStore = create<SettingsStore>()(
         console.error("Failed to load settings:", error);
         set({ isLoading: false });
       }
-    },
-
-    // No-op: microphone devices are no longer used (TTS-only)
-    refreshAudioDevices: async () => {
-      set({ audioDevices: [DEFAULT_AUDIO_DEVICE] });
     },
 
     // Load output devices
@@ -290,10 +280,7 @@ export const useSettingsStore = create<SettingsStore>()(
     initialize: async () => {
       const { refreshSettings, loadDefaultSettings } = get();
 
-      // Note: Audio devices are NOT refreshed here. The frontend (App.tsx)
-      // is responsible for calling refreshAudioDevices/refreshOutputDevices
-      // after onboarding completes. This avoids triggering permission dialogs
-      // on macOS before the user is ready.
+      // Output devices are loaded by App.tsx once onboarding completes.
       await Promise.all([loadDefaultSettings(), refreshSettings()]);
     },
   })),

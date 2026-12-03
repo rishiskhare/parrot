@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import { Toaster, toast } from "sonner";
 import { platform } from "@tauri-apps/plugin-os";
 import { listen } from "@tauri-apps/api/event";
+import { useTranslation } from "react-i18next";
 import { checkAccessibilityPermission } from "tauri-plugin-macos-permissions-api";
 import "./App.css";
 import AccessibilityPermissions from "./components/AccessibilityPermissions";
@@ -21,6 +22,7 @@ const renderSettingsContent = (section: SidebarSection) => {
 };
 
 function App() {
+  const { t } = useTranslation();
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep | null>(
     null,
   );
@@ -31,9 +33,6 @@ function App() {
     useState<SidebarSection>("general");
   // Loads settings into the store on startup.
   useSettings();
-  const refreshAudioDevices = useSettingsStore(
-    (state) => state.refreshAudioDevices,
-  );
   const refreshOutputDevices = useSettingsStore(
     (state) => state.refreshOutputDevices,
   );
@@ -49,11 +48,11 @@ function App() {
         const message =
           typeof event.payload === "string"
             ? event.payload
-            : "Text-to-speech failed.";
+            : t("toasts.ttsFailed");
         toast.error(message);
       }),
       listen("tts-no-selection", () => {
-        toast.error("Select text first, then press the shortcut.");
+        toast.error(t("toasts.noSelection"));
       }),
     ]);
 
@@ -62,9 +61,9 @@ function App() {
         unsubscribers.forEach((unsubscribe) => unsubscribe());
       });
     };
-  }, []);
+  }, [t]);
 
-  // Initialize Enigo, shortcuts, and refresh audio devices when main app loads
+  // Initialize input, shortcuts and output devices once onboarding is done
   useEffect(() => {
     if (onboardingStep === "done" && !hasCompletedPostOnboardingInit.current) {
       hasCompletedPostOnboardingInit.current = true;
@@ -74,15 +73,13 @@ function App() {
       ]).catch((e) => {
         console.warn("Failed to initialize:", e);
       });
-      refreshAudioDevices();
       refreshOutputDevices();
-      // Proactively load the TTS model in the background so it's ready
-      // before the user's first TTS request (avoids ~10s on-demand load delay).
+      // Load the TTS model in the background so the first request doesn't wait for it.
       commands.preloadTtsModel().catch((e) => {
         console.warn("TTS model preload failed:", e);
       });
     }
-  }, [onboardingStep, refreshAudioDevices, refreshOutputDevices]);
+  }, [onboardingStep, refreshOutputDevices]);
 
   const checkOnboardingStatus = async () => {
     try {

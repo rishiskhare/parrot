@@ -20,11 +20,11 @@
 2. Press `Option+Space` on macOS or `Ctrl+Space` on Windows and Linux.
 3. Parrot reads it aloud. Press the shortcut again to stop.
 
-Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~115 MB model that runs on any modern CPU. Your text never leaves your device.
+Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~200 MB model that runs on any modern CPU. Your text never leaves your device.
 
 ## Install
 
-Download Parrot for macOS, Windows, or Linux from the [Parrot website](https://tryparrot.vercel.app/). On first launch, Parrot downloads the speech model (~115 MB); after that it works offline.
+Download Parrot for macOS, Windows, or Linux from the [Parrot website](https://tryparrot.vercel.app/). On first launch, Parrot downloads the speech model (~200 MB); after that it works offline.
 
 On macOS, Parrot asks for Accessibility permission, which it needs to copy the text you select.
 

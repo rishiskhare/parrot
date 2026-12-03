@@ -246,6 +246,10 @@
   "errors": {
     "loadDirectory": "Error loading directory: {{error}}"
   },
+  "toasts": {
+    "ttsFailed": "Text-to-speech failed.",
+    "noSelection": "Select text first, then press the shortcut."
+  },
   "overlay": {
     "processing": "Processing...",
     "stop": "Stop",
