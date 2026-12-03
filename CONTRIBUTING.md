@@ -290,6 +290,8 @@ cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings
 cd src-tauri && cargo test --workspace
 ```
 
+**Git hooks:** `bun install` sets up a pre-commit hook (Lefthook) that checks formatting and lint on the files you're committing. If it fails, run `bun run format` or fix the lint errors, then commit again. To skip it for one commit, use `git commit --no-verify`; CI still runs every check.
+
 Run these before submitting a pull request. CI runs them too, along with the Playwright tests and `cargo deny check` for dependency advisories and licenses.
 
 **Updating Tauri:**
