@@ -9,8 +9,8 @@ permissions:
 
 jobs:
   rebuild:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
     steps:
       - name: Wait until this release is the latest with every installer
         env:
@@ -19,7 +19,8 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           version="${TAG#v}"
-          for attempt in $(seq 10); do
+          # A release can be published while its builds are still uploading.
+          for attempt in $(seq 60); do
             names="$(gh api "repos/$GH_REPO/releases/latest" --jq 'select(.tag_name == env.TAG) | .assets[].name' || true)"
             missing=0
             for suffix in _aarch64.dmg _x64-setup.exe _arm64-setup.exe _amd64.AppImage _amd64.deb _aarch64.AppImage _arm64.deb; do
