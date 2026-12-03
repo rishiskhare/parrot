@@ -1,9 +1,6 @@
 import type { Page } from "@playwright/test";
 
 export const defaultSettings = {
-  app_language: "en",
-  audio_feedback: false,
-  audio_feedback_volume: 1.0,
   autostart_enabled: false,
   bindings: {
     play_pause: {
@@ -21,10 +18,8 @@ export const defaultSettings = {
       name: "Read Aloud Shortcut",
     },
   },
-  debug_mode: false,
   history_limit: 3,
   history_retention_period: "preserve_limit",
-  keyboard_implementation: "tauri",
   log_level: "debug",
   model_unload_timeout: "never",
   overlay_position: "none",
@@ -32,16 +27,16 @@ export const defaultSettings = {
   selected_language: "auto",
   selected_model: "kokoro",
   selected_output_device: null,
-  show_close_button: true,
   show_tray_icon: true,
-  sound_theme: "marimba",
   start_hidden: false,
-  tts_shorten_first_chunk: true,
   tts_speed: 1.0,
   update_checks_enabled: true,
 };
 
 export type InvokeCall = { cmd: string; args: unknown };
+
+// The window globals the Tauri JS API reads, plus __invokeCalls for assertions.
+type MockWindow = Window & Record<string, unknown>;
 
 /**
  * Installs a fake Tauri IPC layer so the React UI can run in a plain browser.
@@ -60,14 +55,16 @@ export async function mockTauri(
         get_app_settings: settings,
         get_default_settings: settings,
         has_any_models_available: true,
+        get_keyboard_implementation: "tauri",
         "plugin:app|version": "0.0.0-test",
         "plugin:app|name": "Parrot",
         ...overrides,
       };
       const listLike = /(devices|models|entries|voices|languages|list)$/;
 
-      (window as any).__invokeCalls = calls;
-      (window as any).__TAURI_OS_PLUGIN_INTERNALS__ = {
+      const mockWindow = window as unknown as MockWindow;
+      mockWindow.__invokeCalls = calls;
+      mockWindow.__TAURI_OS_PLUGIN_INTERNALS__ = {
         platform: "linux",
         os_type: "linux",
         family: "unix",
@@ -76,10 +73,10 @@ export async function mockTauri(
         exe_extension: "",
         eol: "\n",
       };
-      (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      mockWindow.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
         unregisterListener: () => {},
       };
-      (window as any).__TAURI_INTERNALS__ = {
+      mockWindow.__TAURI_INTERNALS__ = {
         metadata: {
           currentWindow: { label: "main" },
           currentWebview: { windowLabel: "main", label: "main" },
@@ -94,7 +91,7 @@ export async function mockTauri(
         invoke: async (cmd: string, args: unknown) => {
           calls.push({ cmd, args });
           if (cmd in responses) {
-            const response = responses[cmd] as any;
+            const response = responses[cmd];
             if (
               response &&
               typeof response === "object" &&
@@ -115,5 +112,7 @@ export async function mockTauri(
 }
 
 export async function invokeCalls(page: Page): Promise<InvokeCall[]> {
-  return page.evaluate(() => (window as any).__invokeCalls);
+  return page.evaluate(
+    () => (window as unknown as MockWindow).__invokeCalls as InvokeCall[],
+  );
 }

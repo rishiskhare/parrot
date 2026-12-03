@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "overlay",
+  "description": "Frontend permissions for the speaking overlay",
+  "windows": ["speaking_overlay"],
+  "permissions": ["core:default"]
+}

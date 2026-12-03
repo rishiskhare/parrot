@@ -1,0 +1,15 @@
+# Git hooks, installed by `bun install` (see CONTRIBUTING.md).
+# Fast checks on staged files only; CI runs the full suite. The hook only
+# checks and never rewrites files, so it can't disturb unstaged edits.
+# Fix formatting with `bun run format`.
+pre-commit:
+  parallel: true
+  jobs:
+    - name: prettier
+      run: bunx prettier --check --ignore-unknown {staged_files}
+    - name: rustfmt
+      glob: "*.rs"
+      run: rustfmt --check {staged_files}
+    - name: eslint
+      glob: "*.{js,ts,tsx}"
+      run: bunx eslint --max-warnings 0 --no-warn-ignored {staged_files}

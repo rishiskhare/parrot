@@ -1,160 +1,92 @@
 use crate::managers::tts::TTSManager;
-use crate::utils::show_processing_overlay;
-use log::{debug, info};
-use once_cell::sync::Lazy;
-use std::collections::HashMap;
+use crate::overlay::show_processing_overlay;
+use log::debug;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 const SHORTCUT_SETTLE_DELAY_MS: u64 = 40;
 
-// Shortcut Action Trait
-pub trait ShortcutAction: Send + Sync {
-    fn start(&self, app: &AppHandle, binding_id: &str, shortcut_str: &str);
-    fn stop(&self, app: &AppHandle, binding_id: &str, shortcut_str: &str);
-}
-
-// Play/Pause Action
-struct PlayPauseAction;
-
-impl ShortcutAction for PlayPauseAction {
-    fn start(&self, app: &AppHandle, _binding_id: &str, _shortcut_str: &str) {
-        if let Some(speech) = app.try_state::<Arc<TTSManager>>() {
-            if let Ok(is_paused) = speech.toggle_pause() {
-                if let Some(overlay_window) = app.get_webview_window("speaking_overlay") {
-                    let _ = overlay_window.emit("tts-pause-state", is_paused);
-                }
+/// Pauses or resumes speech and tells the overlay.
+pub fn toggle_pause(app: &AppHandle) {
+    if let Some(speech) = app.try_state::<Arc<TTSManager>>() {
+        if let Ok(is_paused) = speech.toggle_pause() {
+            if let Some(overlay_window) = app.get_webview_window("speaking_overlay") {
+                let _ = overlay_window.emit("tts-pause-state", is_paused);
             }
         }
     }
-
-    fn stop(&self, _app: &AppHandle, _binding_id: &str, _shortcut_str: &str) {
-        // Nothing to do on key release
-    }
 }
 
-// Test Action
-struct TestAction;
+/// How long to wait for the app to put the copied selection on the clipboard.
+#[cfg(any(target_os = "macos", windows))]
+const COPY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(300);
 
-impl ShortcutAction for TestAction {
-    fn start(&self, app: &AppHandle, binding_id: &str, shortcut_str: &str) {
-        info!(
-            "Shortcut ID '{}': Started - {} (App: {})",
-            binding_id,
-            shortcut_str,
-            app.package_info().name
-        );
-    }
-
-    fn stop(&self, app: &AppHandle, binding_id: &str, shortcut_str: &str) {
-        info!(
-            "Shortcut ID '{}': Stopped - {} (App: {})",
-            binding_id,
-            shortcut_str,
-            app.package_info().name
-        );
-    }
-}
-
-// Speak Action — reads selected text via macOS Accessibility API and speaks it with Kokoro TTS.
-struct SpeakAction;
-
-/// Read the currently selected text using the macOS Accessibility API.
-/// Does not touch the clipboard. Returns `None` when nothing is selected or
-/// accessibility is unavailable.
+/// The clipboard change count, which the OS increments on every clipboard write.
 #[cfg(target_os = "macos")]
-fn get_selected_text() -> Option<String> {
-    use std::ffi::{c_char, c_void, CStr};
-    use std::ptr;
+fn clipboard_change_count() -> i64 {
+    objc2_app_kit::NSPasteboard::generalPasteboard().changeCount() as i64
+}
 
-    type Ptr = *mut c_void;
-    const UTF8: u32 = 0x0800_0100; // kCFStringEncodingUTF8
+#[cfg(windows)]
+fn clipboard_change_count() -> i64 {
+    // SAFETY: takes no arguments and only reads a counter.
+    i64::from(unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() })
+}
 
-    #[link(name = "ApplicationServices", kind = "framework")]
-    extern "C" {
-        fn AXUIElementCreateSystemWide() -> Ptr;
-        fn AXUIElementCopyAttributeValue(element: Ptr, attribute: Ptr, value: *mut Ptr) -> i32;
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFRelease(cf: Ptr);
-        fn CFStringCreateWithBytes(
-            alloc: *const c_void,
-            bytes: *const u8,
-            num_bytes: i64,
-            encoding: u32,
-            is_external: bool,
-        ) -> Ptr;
-        fn CFStringGetLength(s: Ptr) -> i64;
-        fn CFStringGetCString(s: Ptr, buf: *mut c_char, buf_size: i64, encoding: u32) -> bool;
-    }
-
-    unsafe fn cf_str(bytes: &[u8]) -> Ptr {
-        CFStringCreateWithBytes(ptr::null(), bytes.as_ptr(), bytes.len() as i64, UTF8, false)
-    }
-
-    unsafe fn cf_to_string(ptr: Ptr) -> Option<String> {
-        if ptr.is_null() {
+/// Calls `f` every 10 ms until it returns `Some`, or returns `None` after `timeout`.
+#[cfg(any(target_os = "macos", windows))]
+fn poll_until<T>(timeout: std::time::Duration, mut f: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Some(value) = f() {
+            return Some(value);
+        }
+        if std::time::Instant::now() >= deadline {
             return None;
         }
-        let len = CFStringGetLength(ptr);
-        let buf_size = len * 4 + 1; // worst-case UTF-8 bytes + NUL
-        let mut buf = vec![0u8; buf_size as usize];
-        let ok = CFStringGetCString(ptr, buf.as_mut_ptr() as *mut c_char, buf_size, UTF8);
-        CFRelease(ptr);
-        if !ok {
-            return None;
-        }
-        CStr::from_ptr(buf.as_ptr() as *const c_char)
-            .to_str()
-            .ok()
-            .map(str::to_owned)
-    }
-
-    unsafe {
-        let system = AXUIElementCreateSystemWide();
-        if system.is_null() {
-            return None;
-        }
-
-        let focused_attr = cf_str(b"AXFocusedUIElement");
-        let mut focused: Ptr = ptr::null_mut();
-        let err = AXUIElementCopyAttributeValue(system, focused_attr, &mut focused);
-        CFRelease(focused_attr);
-        CFRelease(system);
-        if err != 0 || focused.is_null() {
-            return None;
-        }
-
-        let text_attr = cf_str(b"AXSelectedText");
-        let mut value: Ptr = ptr::null_mut();
-        let err = AXUIElementCopyAttributeValue(focused, text_attr, &mut value);
-        CFRelease(text_attr);
-        CFRelease(focused);
-        if err != 0 || value.is_null() {
-            return None;
-        }
-
-        cf_to_string(value).filter(|s| !s.trim().is_empty())
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
-#[cfg(target_os = "macos")]
-fn get_selected_text_with_fallback(app: &AppHandle) -> Option<String> {
-    // Retry AX selection reads because some apps only expose selection once the
-    // shortcut state has settled.
-    for delay_ms in [0_u64, 40, 90] {
-        if delay_ms > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+fn send_copy(app: &AppHandle) -> Option<()> {
+    use crate::input::{send_copy_ctrl_c, EnigoState};
+    let enigo_state = app.try_state::<EnigoState>()?;
+    let mut enigo = enigo_state.0.lock().ok()?;
+    send_copy_ctrl_c(&mut enigo).ok()
+}
+
+/// Copies the selection and reads it from the clipboard. Apps clear the
+/// clipboard before writing, so this waits for text, not just a changed count.
+/// If the copy changed the clipboard, the previous text is put back.
+#[cfg(any(target_os = "macos", windows))]
+fn copy_selection(app: &AppHandle) -> Option<String> {
+    let clipboard = app.clipboard();
+    let previous = clipboard.read_text().ok();
+    let before = clipboard_change_count();
+
+    send_copy(app)?;
+    let copied = poll_until(COPY_TIMEOUT, || {
+        if clipboard_change_count() == before {
+            return None;
         }
-        if let Some(text) = get_selected_text() {
-            return Some(text);
+        let text = clipboard.read_text().ok()?;
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    });
+
+    if clipboard_change_count() != before {
+        if let Some(previous) = previous {
+            let _ = clipboard.write_text(previous);
         }
     }
+    copied
+}
 
-    // Fallback: trigger Cmd+C and read clipboard while restoring original content.
+/// Without a clipboard change count, a sentinel written before the copy shows
+/// whether the copy replaced it.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn copy_selection(app: &AppHandle) -> Option<String> {
     let clipboard = app.clipboard();
     let previous_clipboard = clipboard.read_text().ok();
     let restore_clipboard = |value: Option<String>| {
@@ -162,7 +94,6 @@ fn get_selected_text_with_fallback(app: &AppHandle) -> Option<String> {
         let _ = clipboard.write_text(restore_value);
     };
 
-    // Use a sentinel so we can reliably tell whether copy actually produced text.
     let sentinel = format!(
         "__PARROT_SELECTION_PROBE_{}__",
         std::time::SystemTime::now()
@@ -173,14 +104,9 @@ fn get_selected_text_with_fallback(app: &AppHandle) -> Option<String> {
     );
     let _ = clipboard.write_text(&sentinel);
 
-    {
-        use crate::input::{send_copy_ctrl_c, EnigoState};
-        let enigo_state = app.try_state::<EnigoState>()?;
-        let mut enigo = enigo_state.0.lock().ok()?;
-        if send_copy_ctrl_c(&mut enigo).is_err() {
-            restore_clipboard(previous_clipboard);
-            return None;
-        }
+    if send_copy(app).is_none() {
+        restore_clipboard(previous_clipboard);
+        return None;
     }
 
     std::thread::sleep(std::time::Duration::from_millis(120));
@@ -188,16 +114,11 @@ fn get_selected_text_with_fallback(app: &AppHandle) -> Option<String> {
 
     restore_clipboard(previous_clipboard);
 
-    let copied = copied_text?.trim().to_string();
-    if copied.is_empty() || copied == sentinel {
-        None
-    } else {
-        Some(copied)
-    }
+    copied_text_from_probe(copied_text, &sentinel)
 }
 
 /// Returns the copied text, or `None` if the copy left the probe sentinel (or nothing) behind.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn copied_text_from_probe(copied_text: Option<String>, sentinel: &str) -> Option<String> {
     let copied = copied_text?.trim().to_string();
     if copied.is_empty() || copied == sentinel {
@@ -210,7 +131,6 @@ fn copied_text_from_probe(copied_text: Option<String>, sentinel: &str) -> Option
 /// On Wayland, enigo's synthetic Ctrl+C only reaches XWayland windows, so native
 /// Wayland apps never copy. Fall back to the PRIMARY selection, which Wayland apps
 /// update whenever the user highlights text.
-#[cfg(not(target_os = "macos"))]
 fn prefer_copied_then_primary(
     copied: Option<String>,
     read_primary: impl FnOnce() -> Option<String>,
@@ -248,122 +168,88 @@ fn read_primary_selection() -> Option<String> {
         .ok()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(target_os = "linux"))]
 fn read_primary_selection() -> Option<String> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
 fn get_selected_text_with_fallback(app: &AppHandle) -> Option<String> {
-    let copied = copy_selection_with_ctrl_c(app);
+    let copied = copy_selection(app);
     if copied.is_none() {
-        debug!("Ctrl+C produced no selection; trying the PRIMARY selection");
+        debug!("Copy produced no text");
     }
     prefer_copied_then_primary(copied, read_primary_selection)
 }
 
-#[cfg(not(target_os = "macos"))]
-fn copy_selection_with_ctrl_c(app: &AppHandle) -> Option<String> {
-    let clipboard = app.clipboard();
-    let previous_clipboard = clipboard.read_text().ok();
-    let restore_clipboard = |value: Option<String>| {
-        let restore_value = value.unwrap_or_default();
-        let _ = clipboard.write_text(restore_value);
+/// Speaks the selected text, or stops speech if it's already running.
+pub fn speak_selection(app: &AppHandle) {
+    let speech = Arc::clone(&app.state::<Arc<TTSManager>>());
+    let Some(request_id) = speech.begin_request_or_toggle_stop() else {
+        return;
     };
 
-    // Use a sentinel so we can reliably tell whether copy actually produced text.
-    let sentinel = format!(
-        "__PARROT_SELECTION_PROBE_{}__",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .map(|d| d.as_millis())
-            .unwrap_or_default()
-    );
-    let _ = clipboard.write_text(&sentinel);
+    speech.initiate_model_load();
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(SHORTCUT_SETTLE_DELAY_MS));
 
-    {
-        use crate::input::{send_copy_ctrl_c, EnigoState};
-        let enigo_state = app.try_state::<EnigoState>()?;
-        let mut enigo = enigo_state.0.lock().ok()?;
-        if send_copy_ctrl_c(&mut enigo).is_err() {
-            restore_clipboard(previous_clipboard);
-            return None;
-        }
-    }
-
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    let copied_text = clipboard.read_text().ok();
-
-    restore_clipboard(previous_clipboard);
-
-    copied_text_from_probe(copied_text, &sentinel)
-}
-
-impl ShortcutAction for SpeakAction {
-    fn start(&self, app: &AppHandle, _binding_id: &str, _shortcut_str: &str) {
-        let speech = Arc::clone(&app.state::<Arc<TTSManager>>());
-        let Some(request_id) = speech.begin_request_or_toggle_stop() else {
-            return;
-        };
-
-        speech.initiate_model_load();
-        let app_handle = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(SHORTCUT_SETTLE_DELAY_MS));
-
-            match get_selected_text_with_fallback(&app_handle) {
-                Some(text) => {
-                    if !speech.is_request_active(request_id) {
-                        return;
-                    }
-                    // Show overlay only after grabbing text — showing it before
-                    // the copy causes WM_ACTIVATE to steal focus from the source
-                    // app on Windows, so the injected Ctrl+C lands in the overlay
-                    // instead of the text the user had selected.
-                    show_processing_overlay(&app_handle);
-                    debug!("Speaking {} chars via TTS", text.len());
-                    speech.speak(text, request_id);
+        match get_selected_text_with_fallback(&app_handle) {
+            Some(text) => {
+                if !speech.is_request_active(request_id) {
+                    return;
                 }
-                None => {
-                    if !speech.stop_if_request_active(request_id) {
-                        return;
-                    }
-                    debug!("No selected text found for TTS hotkey");
-                    let _ = app_handle.emit("tts-no-selection", ());
-                }
+                // Show overlay only after grabbing text — showing it before
+                // the copy causes WM_ACTIVATE to steal focus from the source
+                // app on Windows, so the injected Ctrl+C lands in the overlay
+                // instead of the text the user had selected.
+                show_processing_overlay(&app_handle);
+                debug!("Speaking {} chars via TTS", text.len());
+                speech.speak(text, request_id);
             }
-        });
-    }
-
-    fn stop(&self, _app: &AppHandle, _binding_id: &str, _shortcut_str: &str) {
-        // Nothing to do on key release — playback continues until interrupted by another press or cancel.
-    }
+            None => {
+                if !speech.stop_if_request_active(request_id) {
+                    return;
+                }
+                debug!("No selected text found for TTS hotkey");
+                let _ = app_handle.emit("tts-no-selection", ());
+            }
+        }
+    });
 }
 
-pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::new(|| {
-    let mut map = HashMap::new();
-    map.insert(
-        "speak".to_string(),
-        Arc::new(SpeakAction) as Arc<dyn ShortcutAction>,
-    );
-    map.insert(
-        "play_pause".to_string(),
-        Arc::new(PlayPauseAction) as Arc<dyn ShortcutAction>,
-    );
-    map.insert(
-        "test".to_string(),
-        Arc::new(TestAction) as Arc<dyn ShortcutAction>,
-    );
-    map
-});
-
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 mod tests {
-    use super::{copied_text_from_probe, prefer_copied_then_primary};
+    use super::prefer_copied_then_primary;
 
     #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    fn poll_until_returns_the_first_value() {
+        use super::poll_until;
+        use std::time::Duration;
+
+        let mut calls = 0;
+        let value = poll_until(Duration::from_millis(100), || {
+            calls += 1;
+            (calls == 3).then_some("text")
+        });
+        assert_eq!(value, Some("text"));
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    fn poll_until_gives_up_after_the_timeout() {
+        use super::poll_until;
+        use std::time::Duration;
+
+        assert_eq!(poll_until(Duration::from_millis(30), || None::<()>), None);
+    }
+
+    #[test]
+    #[cfg(not(any(target_os = "macos", windows)))]
     fn probe_rejects_unchanged_sentinel_and_blank_text() {
+        use super::copied_text_from_probe;
+
         assert_eq!(
             copied_text_from_probe(Some("__probe__".into()), "__probe__"),
             None

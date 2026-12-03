@@ -2,42 +2,20 @@ import React, { useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { commands } from "@/bindings";
-import { getTranslatedModelName } from "../../lib/utils/modelTranslation";
 import { useModelStore } from "../../stores/modelStore";
-import ModelStatusButton from "./ModelStatusButton";
+import ModelStatusButton, { type ModelStatus } from "./ModelStatusButton";
 import ModelDropdown from "./ModelDropdown";
 import DownloadProgressDisplay from "./DownloadProgressDisplay";
 
 interface ModelStateEvent {
   event_type: string;
-  model_id?: string;
-  model_name?: string;
   error?: string;
 }
 
-type ModelStatus =
-  | "ready"
-  | "loading"
-  | "downloading"
-  | "extracting"
-  | "error"
-  | "unloaded"
-  | "none";
-
-interface ModelSelectorProps {
-  onError?: (error: string) => void;
-}
-
-const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
+const ModelSelector: React.FC = () => {
   const { t } = useTranslation();
-  const {
-    models,
-    currentModel,
-    downloadProgress,
-    downloadStats,
-    extractingModels,
-    selectModel,
-  } = useModelStore();
+  const { models, currentModel, downloadProgress, downloadStats, selectModel } =
+    useModelStore();
 
   const [modelStatus, setModelStatus] = useState<ModelStatus>("unloaded");
   const [modelError, setModelError] = useState<string | null>(null);
@@ -62,14 +40,14 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
           }
         } catch {
           setModelStatus("error");
-          setModelError("Failed to check model status");
+          setModelError(t("modelSelector.statusCheckFailed"));
         }
       } else {
         setModelStatus("none");
       }
     };
     checkStatus();
-  }, [currentModel]);
+  }, [currentModel, t]);
 
   useEffect(() => {
     // Listen for model loading lifecycle events
@@ -89,7 +67,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
             break;
           case "loading_failed":
             setModelStatus("error");
-            setModelError(error || "Failed to load model");
+            setModelError(error || t("modelSelector.loadFailed"));
             setPendingModelId(null);
             break;
           case "unloaded":
@@ -100,24 +78,22 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
       },
     );
 
-    // Auto-select model when download completes (fires after extraction too)
+    // Auto-select model when download completes
     const downloadCompleteUnlisten = listen<string>(
       "model-download-complete",
-      (event) => {
+      async (event) => {
         const modelId = event.payload;
-        setTimeout(async () => {
-          try {
-            setPendingModelId(modelId);
-            setModelError(null);
-            setShowModelDropdown(false);
-            const success = await selectModel(modelId);
-            if (!success) {
-              setPendingModelId(null);
-            }
-          } catch {
-            // Ignore errors in auto-select
-          }
-        }, 500);
+        // An update to an installed model (e.g. a newer file) doesn't change the selection.
+        const wasInstalled = useModelStore
+          .getState()
+          .models.some((m) => m.id === modelId && m.is_downloaded);
+        if (wasInstalled) return;
+        // The backend marks the model downloaded before sending this event,
+        // so it can be selected right away.
+        setPendingModelId(modelId);
+        setModelError(null);
+        setShowModelDropdown(false);
+        if (!(await selectModel(modelId))) setPendingModelId(null);
       },
     );
 
@@ -138,7 +114,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
       modelStateUnlisten.then((fn) => fn());
       downloadCompleteUnlisten.then((fn) => fn());
     };
-  }, [selectModel]);
+  }, [selectModel, t]);
 
   const handleModelSelect = async (modelId: string) => {
     setPendingModelId(modelId);
@@ -148,28 +124,11 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
     if (!success) {
       setPendingModelId(null);
       setModelStatus("error");
-      setModelError("Failed to switch model");
-      onError?.("Failed to switch model");
+      setModelError(t("modelSelector.switchFailed"));
     }
   };
 
   const getModelDisplayText = (): string => {
-    const extractingKeys = Object.keys(extractingModels);
-    if (extractingKeys.length > 0) {
-      if (extractingKeys.length === 1) {
-        const modelId = extractingKeys[0];
-        const model = models.find((m) => m.id === modelId);
-        const modelName = model
-          ? getTranslatedModelName(model, t)
-          : t("modelSelector.extractingGeneric").replace("...", "");
-        return t("modelSelector.extracting", { modelName });
-      } else {
-        return t("modelSelector.extractingMultiple", {
-          count: extractingKeys.length,
-        });
-      }
-    }
-
     const progressValues = Object.values(downloadProgress);
     if (progressValues.length > 0) {
       if (progressValues.length === 1) {
@@ -190,39 +149,24 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
 
     switch (modelStatus) {
       case "ready":
-        return currentModelInfo
-          ? getTranslatedModelName(currentModelInfo, t)
-          : t("modelSelector.modelReady");
+        return currentModelInfo?.name ?? t("modelSelector.modelReady");
       case "loading":
         return currentModelInfo
-          ? t("modelSelector.loading", {
-              modelName: getTranslatedModelName(currentModelInfo, t),
-            })
+          ? t("modelSelector.loading", { modelName: currentModelInfo.name })
           : t("modelSelector.loadingGeneric");
-      case "extracting":
-        return currentModelInfo
-          ? t("modelSelector.extracting", {
-              modelName: getTranslatedModelName(currentModelInfo, t),
-            })
-          : t("modelSelector.extractingGeneric");
       case "error":
         return modelError || t("modelSelector.modelError");
       case "unloaded":
-        return currentModelInfo
-          ? getTranslatedModelName(currentModelInfo, t)
-          : t("modelSelector.modelUnloaded");
+        return currentModelInfo?.name ?? t("modelSelector.modelUnloaded");
       case "none":
         return t("modelSelector.noModelDownloadRequired");
       default:
-        return currentModelInfo
-          ? getTranslatedModelName(currentModelInfo, t)
-          : t("modelSelector.modelUnloaded");
+        return currentModelInfo?.name ?? t("modelSelector.modelUnloaded");
     }
   };
 
   // Derive display status from model status + store state
   const getDisplayStatus = (): ModelStatus => {
-    if (Object.keys(extractingModels).length > 0) return "extracting";
     if (Object.keys(downloadProgress).length > 0) return "downloading";
     return modelStatus;
   };

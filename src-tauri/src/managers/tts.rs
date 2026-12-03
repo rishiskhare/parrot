@@ -1,7 +1,8 @@
+use crate::model_families::kokoro::phonemizer::voice_lang;
 use crate::model_families::{self, LoadContext, SpeechEngine};
 use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, HostTrait};
-use log::{debug, error, info, warn};
+use log::{debug, error, info};
 use rodio::buffer::SamplesBuffer;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player};
 use serde::Serialize;
@@ -11,29 +12,37 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
-use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::audio_feedback;
 use crate::managers::history::HistoryManager;
 use crate::managers::model::{EngineType, ModelManager};
+use crate::overlay::{hide_speaking_overlay, show_overlay_caption, show_speaking_overlay};
 use crate::settings::{get_settings, ModelUnloadTimeout};
 use crate::text_normalization::normalize_text_for_tts;
-use crate::utils::{hide_speaking_overlay, show_processing_overlay, show_speaking_overlay};
 
 /// The built-in default model.
 pub const MODEL_ID: &str = "kokoro";
 const ENGINE_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(2);
 /// Number of samples to crossfade between text-level chunks (10ms @ 24kHz).
-/// Matches the crossfade length used by tts-rs for sub-chunk blending.
+/// Matches the crossfade length the Kokoro model uses between its sub-chunks
+/// (`model_families/kokoro/model.rs`).
 const CROSSFADE_SAMPLES: usize = 240;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ModelStateEvent {
     pub event_type: String,
-    pub model_id: Option<String>,
-    pub model_name: Option<String>,
     pub error: Option<String>,
+}
+
+/// Tells the frontend the model started loading, loaded, failed or unloaded.
+fn emit_model_state(app: &AppHandle, event_type: &str, error: Option<String>) {
+    let _ = app.emit(
+        "model-state-changed",
+        ModelStateEvent {
+            event_type: event_type.to_string(),
+            error,
+        },
+    );
 }
 
 #[repr(u8)]
@@ -88,13 +97,16 @@ impl TTSManager {
         let current_sink = Arc::new(Mutex::new(None));
         let last_activity = Arc::new(AtomicU64::new(now_ms()));
         let shutdown_signal = Arc::new(AtomicBool::new(false));
+        let loaded_model_id = Arc::new(Mutex::new(None));
 
         // Spawn idle watcher thread
         {
             let engine_clone = Arc::clone(&engine);
+            let loaded_model_id_clone = Arc::clone(&loaded_model_id);
             let app_handle_clone = app_handle.clone();
             let last_activity_clone = Arc::clone(&last_activity);
             let shutdown_signal_clone = Arc::clone(&shutdown_signal);
+            let active_request_clone = Arc::clone(&active_request);
 
             thread::spawn(move || {
                 loop {
@@ -102,6 +114,13 @@ impl TTSManager {
 
                     if shutdown_signal_clone.load(Ordering::Relaxed) {
                         break;
+                    }
+
+                    // Speech in progress counts as activity, so the timeout runs from when
+                    // speech last ended and a long read is never unloaded partway through.
+                    if active_request_clone.load(Ordering::SeqCst) != 0 {
+                        last_activity_clone.store(now_ms(), Ordering::Relaxed);
+                        continue;
                     }
 
                     let settings = get_settings(&app_handle_clone);
@@ -119,17 +138,9 @@ impl TTSManager {
                         if now.saturating_sub(last) > limit_seconds * 1000 {
                             let is_loaded = engine_is_loaded(&engine_clone);
                             if is_loaded {
-                                debug!("Unloading TTS model due to inactivity");
                                 *engine_clone.lock().unwrap() = None;
-                                let _ = app_handle_clone.emit(
-                                    "model-state-changed",
-                                    ModelStateEvent {
-                                        event_type: "unloaded".to_string(),
-                                        model_id: None,
-                                        model_name: None,
-                                        error: None,
-                                    },
-                                );
+                                *loaded_model_id_clone.lock().unwrap() = None;
+                                emit_model_state(&app_handle_clone, "unloaded", None);
                                 info!("TTS model unloaded due to inactivity");
                             }
                         }
@@ -141,7 +152,7 @@ impl TTSManager {
 
         Ok(Self {
             engine,
-            loaded_model_id: Arc::new(Mutex::new(None)),
+            loaded_model_id,
             app_handle: app_handle.clone(),
             model_manager,
             is_loading,
@@ -233,9 +244,9 @@ impl TTSManager {
 
             let model_dir = match model_info
                 .as_ref()
-                .filter(|_| model_id != MODEL_ID)
-                .map(|info| Ok(model_manager.model_dir(info)))
-                .unwrap_or_else(|| resolve_kokoro_model_dir(&app_handle))
+                .map(|info| model_manager.model_dir(info))
+                .filter(|dir| dir.is_dir())
+                .ok_or_else(|| format!("{model_name} isn't downloaded"))
             {
                 Ok(dir) => dir,
                 Err(e) => {
@@ -248,28 +259,11 @@ impl TTSManager {
             };
 
             info!("Loading {} model from {:?}", model_name, model_dir);
-            let _ = app_handle.emit(
-                "model-state-changed",
-                ModelStateEvent {
-                    event_type: "loading_started".to_string(),
-                    model_id: Some(model_id.clone()),
-                    model_name: Some(model_name.clone()),
-                    error: None,
-                },
-            );
-            let num_threads = infer_kokoro_thread_count();
-            info!("{} tuning: num_threads={}", model_name, num_threads);
-            let cache_dir = model_info.as_ref().and_then(|info| {
-                let dir = model_manager.model_dir(info);
-                std::fs::create_dir_all(&dir).ok()?;
-                Some(dir)
-            });
+            emit_model_state(&app_handle, "loading_started", None);
             let load_result = model_families::family_for(&engine_type).load(&LoadContext {
                 model_dir: &model_dir,
-                cache_dir,
                 espeak_bin: espeak_ng_path.clone(),
                 espeak_data: espeak_ng_data_path.clone(),
-                num_threads,
             });
 
             let load_error = match load_result {
@@ -288,7 +282,7 @@ impl TTSManager {
                 Ok(mut loaded) => {
                     info!("Warming up {} pipeline (espeak-ng + ORT)...", model_name);
                     let warmup_voice = loaded.default_voice();
-                    let _ = loaded.synthesize("Hello.", &warmup_voice, 0, 1.0);
+                    let _ = loaded.synthesize("Hello.", &warmup_voice, 1.0);
                     *engine.lock().unwrap() = Some(loaded);
                     *loaded_model_id.lock().unwrap() = Some(model_id.clone());
                     None
@@ -297,27 +291,11 @@ impl TTSManager {
 
             if let Some(error_msg) = load_error {
                 hide_speaking_overlay(&app_handle);
-                let _ = app_handle.emit(
-                    "model-state-changed",
-                    ModelStateEvent {
-                        event_type: "loading_failed".to_string(),
-                        model_id: Some(model_id.clone()),
-                        model_name: Some(model_name),
-                        error: Some(error_msg.clone()),
-                    },
-                );
+                emit_model_state(&app_handle, "loading_failed", Some(error_msg.clone()));
                 let _ = app_handle.emit("tts-error", error_msg);
             } else {
                 info!("{} model loaded successfully", model_name);
-                let _ = app_handle.emit(
-                    "model-state-changed",
-                    ModelStateEvent {
-                        event_type: "loaded".to_string(),
-                        model_id: Some(model_id.clone()),
-                        model_name: Some(model_name),
-                        error: None,
-                    },
-                );
+                emit_model_state(&app_handle, "loaded", None);
             }
             *is_loading_arc.lock().unwrap() = false;
             condvar.notify_all();
@@ -336,10 +314,6 @@ impl TTSManager {
 
     pub fn is_model_loaded(&self) -> bool {
         engine_is_loaded(&self.engine)
-    }
-
-    pub fn is_model_loading(&self) -> bool {
-        *self.is_loading.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Returns all available Kokoro voices in sorted order.
@@ -374,22 +348,12 @@ impl TTSManager {
         }
     }
 
-    /// Unload the Kokoro engine from memory and emit a model-state-changed event.
-    pub fn unload_model(&self) -> Result<()> {
-        debug!("Unloading TTS model");
+    /// Unload the engine from memory and emit a model-state-changed event.
+    pub fn unload_model(&self) {
         *self.engine.lock().unwrap() = None;
         *self.loaded_model_id.lock().unwrap() = None;
-        let _ = self.app_handle.emit(
-            "model-state-changed",
-            ModelStateEvent {
-                event_type: "unloaded".to_string(),
-                model_id: None,
-                model_name: None,
-                error: None,
-            },
-        );
+        emit_model_state(&self.app_handle, "unloaded", None);
         info!("TTS model unloaded");
-        Ok(())
     }
 
     /// Unloads the model immediately if the ModelUnloadTimeout setting is set to Immediately.
@@ -399,9 +363,7 @@ impl TTSManager {
             && self.is_model_loaded()
         {
             info!("Immediately unloading TTS model after {}", context);
-            if let Err(e) = self.unload_model() {
-                warn!("Failed to immediately unload TTS model: {}", e);
-            }
+            self.unload_model();
         }
     }
 
@@ -446,22 +408,9 @@ impl TTSManager {
         thread::spawn(move || {
             let started_at = Instant::now();
 
-            {
-                let mut loading = is_loading.lock().unwrap();
-                while *loading {
-                    loading = condvar.wait(loading).unwrap();
-                }
-            }
-
-            if generation.load(Ordering::SeqCst) != request_id
-                || active_request.load(Ordering::SeqCst) != request_id
-            {
-                return;
-            }
-
-            if !engine_is_loaded(&engine) {
-                let message = "Kokoro model is not loaded. Install model files and try again.";
-                error!("{}", message);
+            // Ends this request with an error the user sees.
+            let fail = |message: &str| {
+                error!("{message}");
                 if set_idle_and_cleanup_for_request(
                     &generation,
                     &active_request,
@@ -472,16 +421,34 @@ impl TTSManager {
                 ) {
                     let _ = app_handle.emit("tts-error", message);
                 }
+            };
+
+            {
+                let mut loading = is_loading.lock().unwrap();
+                while *loading {
+                    loading = condvar.wait(loading).unwrap();
+                }
+            }
+
+            if !request_is_active(&generation, &active_request, request_id) {
                 return;
             }
 
-            // Show "Processing..." overlay immediately so the user gets feedback
-            // before the first audio chunk is synthesized.
-            show_processing_overlay(&app_handle);
+            if !engine_is_loaded(&engine) {
+                // The loader has already reported why the model isn't loaded.
+                set_idle_and_cleanup_for_request(
+                    &generation,
+                    &active_request,
+                    request_id,
+                    &lifecycle_state,
+                    &current_sink,
+                    &app_handle,
+                );
+                return;
+            }
 
             let tts_settings = get_settings(&app_handle);
             let tts_speed = tts_settings.tts_speed;
-            let shorten_first_chunk = tts_settings.tts_shorten_first_chunk;
             let normalized_text = normalize_text_for_tts(&text);
 
             debug!(
@@ -490,78 +457,6 @@ impl TTSManager {
                 normalized_text.len()
             );
 
-            let chunks = split_text_for_playback(&normalized_text, shorten_first_chunk);
-            if chunks.is_empty() {
-                let message = "No readable text found for TTS.";
-                error!("{}", message);
-                if set_idle_and_cleanup_for_request(
-                    &generation,
-                    &active_request,
-                    request_id,
-                    &lifecycle_state,
-                    &current_sink,
-                    &app_handle,
-                ) {
-                    let _ = app_handle.emit("tts-error", message);
-                }
-                return;
-            }
-
-            let _stream = match open_output_stream(&app_handle) {
-                Ok(s) => s,
-                Err(e) => {
-                    error!("{}", e);
-                    if set_idle_and_cleanup_for_request(
-                        &generation,
-                        &active_request,
-                        request_id,
-                        &lifecycle_state,
-                        &current_sink,
-                        &app_handle,
-                    ) {
-                        let _ = app_handle.emit("tts-error", e);
-                    }
-                    return;
-                }
-            };
-
-            let player = Player::connect_new(_stream.mixer());
-            player.pause();
-            let shared_sink = Arc::new(player);
-
-            {
-                let mut sink_guard = current_sink.lock().unwrap();
-                if generation.load(Ordering::SeqCst) != request_id
-                    || active_request.load(Ordering::SeqCst) != request_id
-                {
-                    return;
-                }
-                *sink_guard = Some(ActiveSink {
-                    request_id,
-                    sink: shared_sink.clone(),
-                });
-            }
-
-            if !engine_is_loaded(&engine) {
-                let message = "Kokoro model is not loaded. Install model files and try again.";
-                error!("{}", message);
-                if set_idle_and_cleanup_for_request(
-                    &generation,
-                    &active_request,
-                    request_id,
-                    &lifecycle_state,
-                    &current_sink,
-                    &app_handle,
-                ) {
-                    let _ = app_handle.emit("tts-error", message);
-                }
-                return;
-            }
-
-            let chunks = Arc::new(chunks);
-            let total_chunks = chunks.len();
-            let total_chars: usize = chunks.iter().map(|c| c.len()).sum();
-            let shared_style_index = estimate_kokoro_style_index(chunks.as_ref());
             let resolved_language: Option<String> = if tts_settings.selected_language == "auto" {
                 tauri_plugin_os::locale().map(|l| l.replace('_', "-"))
             } else {
@@ -574,28 +469,71 @@ impl TTSManager {
                 selected_voice_override,
                 &available_voices,
             );
+
+            let chunks = split_for_playback(&normalized_text, sentence_language(&selected_voice));
+            if chunks.is_empty() {
+                fail("No readable text found for TTS.");
+                return;
+            }
+
+            let stream = match open_output_stream(&app_handle) {
+                Ok(s) => s,
+                Err(e) => {
+                    fail(&e);
+                    return;
+                }
+            };
+
+            let player = Player::connect_new(stream.mixer());
+            player.pause();
+            let shared_sink = Arc::new(player);
+
+            {
+                let mut sink_guard = current_sink.lock().unwrap();
+                if !request_is_active(&generation, &active_request, request_id) {
+                    return;
+                }
+                *sink_guard = Some(ActiveSink {
+                    request_id,
+                    sink: shared_sink.clone(),
+                });
+            }
+
+            // Ends this request after a stop or a newer request replaced it.
+            let abandon = || {
+                shared_sink.stop();
+                clear_active_request_if_owned(&active_request, request_id);
+                clear_sink_if_owned_by_request(&current_sink, request_id);
+            };
+
+            if !engine_is_loaded(&engine) {
+                fail("Kokoro model is not loaded. Install model files and try again.");
+                return;
+            }
+
+            let chunks = Arc::new(chunks);
+            let total_chunks = chunks.len();
+            let total_chars: usize = chunks.iter().map(|c| c.len()).sum();
             let mut total_synth_secs = 0.0_f32;
             let mut started_playback = false;
             let mut buffered_seconds = 0.0_f32;
             let mut total_audio_seconds = 0.0_f32;
             debug!(
-                "TTS split into {} chunks ({} chars) (style_index={}, voice={})",
-                total_chunks, total_chars, shared_style_index, selected_voice
+                "TTS split into {} chunks ({} chars) (voice={})",
+                total_chunks, total_chars, selected_voice
             );
 
             let mut collected_samples: Vec<f32> = Vec::new();
             let mut collected_sample_rate: u32 = 24000;
             let mut crossfade_tail: Option<Vec<f32>> = None;
-            // Channel for sending (chunk_index, duration_secs) to the overlay
-            // text updater thread as chunks are appended to the audio sink.
-            let (chunk_dur_tx, chunk_dur_rx) = mpsc::channel::<(usize, f32)>();
-            let mut chunk_dur_rx = Some(chunk_dur_rx);
+            // Sends each chunk to the overlay updater thread as it is
+            // appended to the audio sink.
+            let (chunk_tx, chunk_rx) = mpsc::channel::<ChunkPlayback>();
+            let mut chunk_rx = Some(chunk_rx);
 
             for (chunk_index, chunk) in chunks.iter().enumerate() {
                 if !request_is_active(&generation, &active_request, request_id) {
-                    shared_sink.stop();
-                    clear_active_request_if_owned(&active_request, request_id);
-                    clear_sink_if_owned_by_request(&current_sink, request_id);
+                    abandon();
                     return;
                 }
 
@@ -612,22 +550,20 @@ impl TTSManager {
                 ) {
                     Some(e) => e,
                     None => {
-                        clear_active_request_if_owned(&active_request, request_id);
-                        clear_sink_if_owned_by_request(&current_sink, request_id);
+                        abandon();
                         return;
                     }
                 };
 
                 if !request_is_active(&generation, &active_request, request_id) {
                     return_engine_to_slot(&engine, kokoro_engine);
-                    clear_active_request_if_owned(&active_request, request_id);
-                    clear_sink_if_owned_by_request(&current_sink, request_id);
+                    abandon();
                     return;
                 }
 
                 // Synthesize WITHOUT holding the mutex lock.
                 let synth_result = kokoro_engine
-                    .synthesize(chunk, &selected_voice, shared_style_index, tts_speed)
+                    .synthesize(chunk, &selected_voice, tts_speed)
                     .map_err(|e| format!("TTS synthesis failed: {}", e));
 
                 // Put engine back (brief lock, just a swap).
@@ -636,26 +572,14 @@ impl TTSManager {
                 let synth_elapsed_secs = synth_start.elapsed().as_secs_f32();
 
                 if !request_is_active(&generation, &active_request, request_id) {
-                    shared_sink.stop();
-                    clear_active_request_if_owned(&active_request, request_id);
-                    clear_sink_if_owned_by_request(&current_sink, request_id);
+                    abandon();
                     return;
                 }
 
                 let synthesis = match synth_result {
                     Ok(synthesis) => synthesis,
                     Err(err) => {
-                        error!("{}", err);
-                        if set_idle_and_cleanup_for_request(
-                            &generation,
-                            &active_request,
-                            request_id,
-                            &lifecycle_state,
-                            &current_sink,
-                            &app_handle,
-                        ) {
-                            let _ = app_handle.emit("tts-error", err);
-                        }
+                        fail(&err);
                         return;
                     }
                 };
@@ -687,7 +611,7 @@ impl TTSManager {
                 }
                 // Use the post-trim sample count (what's actually appended to
                 // the sink now) rather than chunk_audio_seconds (pre-trim) so
-                // the overlay text updater's sleep timing doesn't drift ahead
+                // the overlay updater's timing doesn't drift ahead
                 // of real playback by CROSSFADE_SAMPLES on every chunk.
                 let appended_audio_seconds = samples.len() as f32 / synthesis.sample_rate as f32;
                 shared_sink.append(SamplesBuffer::new(
@@ -695,34 +619,36 @@ impl TTSManager {
                     NonZero::new(synthesis.sample_rate).unwrap(),
                     samples,
                 ));
-                // Feed the overlay text updater thread so it can schedule
-                // when to show each chunk's text during playback.
-                let _ = chunk_dur_tx.send((chunk_index, appended_audio_seconds));
+                // Feed the overlay updater thread so it can follow this
+                // chunk's playback.
+                let _ = chunk_tx.send(ChunkPlayback {
+                    index: chunk_index,
+                    duration_secs: appended_audio_seconds,
+                });
 
                 if !started_playback {
                     if !request_is_active(&generation, &active_request, request_id) {
-                        shared_sink.stop();
-                        clear_active_request_if_owned(&active_request, request_id);
-                        clear_sink_if_owned_by_request(&current_sink, request_id);
+                        abandon();
                         return;
                     }
                     started_playback = true;
                     lifecycle_state.store(TtsLifecycleState::Speaking as u8, Ordering::SeqCst);
-                    show_speaking_overlay(&app_handle, chunks.first().cloned());
+                    let first_caption = chunks
+                        .first()
+                        .and_then(|chunk| caption_pages(chunk).into_iter().next());
+                    show_speaking_overlay(&app_handle, first_caption);
                     crate::shortcut::register_play_pause_shortcut(&app_handle);
-                    audio_feedback::play_sound(&app_handle, audio_feedback::SoundType::Start);
                     shared_sink.play();
 
-                    // Spawn overlay text updater: sleeps through each chunk's
-                    // audio duration and emits the next chunk's text at the
-                    // right moment, pausing the timer when TTS is paused.
-                    if let Some(rx) = chunk_dur_rx.take() {
+                    // Spawn the overlay updater: follows playback to show
+                    // captions, pausing with playback.
+                    if let Some(rx) = chunk_rx.take() {
                         let overlay_chunks = Arc::clone(&chunks);
                         let overlay_lifecycle = Arc::clone(&lifecycle_state);
                         let overlay_generation = Arc::clone(&generation);
                         let overlay_app = app_handle.clone();
                         thread::spawn(move || {
-                            overlay_text_updater(
+                            overlay_updater(
                                 rx,
                                 &overlay_chunks,
                                 &overlay_lifecycle,
@@ -755,7 +681,7 @@ impl TTSManager {
             }
 
             // Drop the sender so the overlay updater thread knows no more chunks are coming.
-            drop(chunk_dur_tx);
+            drop(chunk_tx);
 
             // Flush any held-back crossfade tail from the final chunk
             if let Some(tail) = crossfade_tail.take() {
@@ -767,57 +693,39 @@ impl TTSManager {
             }
 
             if !started_playback {
-                let message = "TTS generated empty audio output.";
-                error!("{}", message);
-                if set_idle_and_cleanup_for_request(
-                    &generation,
-                    &active_request,
-                    request_id,
-                    &lifecycle_state,
-                    &current_sink,
-                    &app_handle,
-                ) {
-                    let _ = app_handle.emit("tts-error", message);
-                }
+                fail("TTS generated empty audio output.");
                 return;
             }
 
             while !shared_sink.empty() {
-                if generation.load(Ordering::SeqCst) != request_id
-                    || active_request.load(Ordering::SeqCst) != request_id
-                {
-                    shared_sink.stop();
-                    clear_active_request_if_owned(&active_request, request_id);
-                    clear_sink_if_owned_by_request(&current_sink, request_id);
+                if !request_is_active(&generation, &active_request, request_id) {
+                    abandon();
                     return;
                 }
                 thread::sleep(Duration::from_millis(10));
             }
 
-            if generation.load(Ordering::SeqCst) == request_id
-                && active_request.load(Ordering::SeqCst) == request_id
-            {
+            if request_is_active(&generation, &active_request, request_id) {
                 clear_active_request_if_owned(&active_request, request_id);
                 lifecycle_state.store(TtsLifecycleState::Idle as u8, Ordering::SeqCst);
                 clear_sink_if_owned_by_request(&current_sink, request_id);
-                hide_speaking_overlay(&app_handle);
-                crate::shortcut::unregister_play_pause_shortcut(&app_handle);
-                audio_feedback::play_sound(&app_handle, audio_feedback::SoundType::Stop);
+                end_speech_ui(&app_handle);
                 info!(
                     "TTS playback finished in {}ms ({:.2}s audio)",
                     started_at.elapsed().as_millis(),
                     total_audio_seconds
                 );
 
-                // Save to history
+                // Save to history, unless its database couldn't be opened.
                 if !collected_samples.is_empty() {
-                    let history_manager = app_handle.state::<Arc<HistoryManager>>();
-                    if let Err(e) = history_manager.save_synthesis(
-                        collected_samples,
-                        text.clone(),
-                        collected_sample_rate,
-                    ) {
-                        error!("Failed to save TTS history entry: {}", e);
+                    if let Some(history_manager) = app_handle.try_state::<Arc<HistoryManager>>() {
+                        if let Err(e) = history_manager.save_synthesis(
+                            collected_samples,
+                            text.clone(),
+                            collected_sample_rate,
+                        ) {
+                            error!("Failed to save TTS history entry: {}", e);
+                        }
                     }
                 }
 
@@ -854,7 +762,7 @@ impl TTSManager {
             }
         }
 
-        hide_speaking_overlay(&self.app_handle);
+        end_speech_ui(&self.app_handle);
     }
 
     fn wait_for_pending_model_load(&self) -> Result<()> {
@@ -886,88 +794,112 @@ impl TTSManager {
     }
 }
 
-/// Runs on a dedicated thread. Receives `(chunk_index, duration_secs)` from the
-/// synthesis loop and emits `overlay-text` events timed to when each chunk
-/// actually starts playing, so the overlay shows the text being read aloud.
+/// One chunk as appended to the audio sink, for the overlay to follow.
+struct ChunkPlayback {
+    index: usize,
+    duration_secs: f32,
+}
+
+/// Runs on a dedicated thread. Receives each chunk from the synthesis loop in
+/// playback order and follows its playback, updating the overlay's caption as
+/// the audio plays.
 ///
-/// The timer pauses when TTS playback is paused and exits when the request
-/// is cancelled or all chunks have been emitted.
-fn overlay_text_updater(
-    rx: mpsc::Receiver<(usize, f32)>,
+/// Exits when the request ends or all chunks have played.
+fn overlay_updater(
+    rx: mpsc::Receiver<ChunkPlayback>,
     chunks: &[String],
     lifecycle_state: &AtomicU8,
     generation: &AtomicU64,
     request_id: u64,
     app_handle: &AppHandle,
 ) {
-    // Collect chunk durations as they arrive from the synthesis loop.
-    // We emit each chunk's text *before* sleeping through its duration,
-    // which correctly handles both the normal case (chunks pre-buffered)
-    // and the "gap" case (synthesis lagging behind playback).
-    let mut pending: Vec<(usize, f32)> = Vec::new();
-    let mut current: usize = 0; // index of the chunk we're about to sleep through
-
-    // Chunk 0's text is already shown by show_speaking_overlay.
-
     loop {
-        if generation.load(Ordering::SeqCst) != request_id {
+        // Waiting here also covers a chunk whose synthesis lags behind
+        // playback: its captions start when its audio does.
+        let playback = match rx.recv_timeout(OVERLAY_TICK) {
+            Ok(playback) => playback,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if generation.load(Ordering::SeqCst) != request_id {
+                    return;
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        let Some(chunk) = chunks.get(playback.index) else {
+            continue;
+        };
+        if !follow_chunk(
+            &playback,
+            chunk,
+            lifecycle_state,
+            generation,
+            request_id,
+            app_handle,
+        ) {
             return;
         }
-
-        // Drain any newly arrived chunk durations
-        while let Ok(entry) = rx.try_recv() {
-            pending.push(entry);
-        }
-
-        // Wait until we have timing info for the current chunk
-        if current >= pending.len() {
-            match rx.recv_timeout(Duration::from_millis(50)) {
-                Ok(entry) => pending.push(entry),
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
-            }
-            if current >= pending.len() {
-                continue;
-            }
-        }
-
-        // Emit the current chunk's text. Chunk 0 is already displayed by
-        // show_speaking_overlay; for subsequent chunks this fires right
-        // when the chunk starts playing — whether it was pre-buffered or
-        // arrived after a synthesis gap.
-        if current > 0 {
-            let (chunk_idx, _) = pending[current];
-            if let Some(text) = chunks.get(chunk_idx) {
-                let _ = app_handle.emit("overlay-text", text.as_str());
-            }
-        }
-
-        // Sleep through the current chunk's audio duration
-        let (_chunk_idx, duration_secs) = pending[current];
-        let sleep_target = Duration::from_secs_f32(duration_secs);
-        let mut slept = Duration::ZERO;
-
-        while slept < sleep_target {
-            if generation.load(Ordering::SeqCst) != request_id {
-                return;
-            }
-
-            let state = lifecycle_state.load(Ordering::SeqCst);
-            if state == TtsLifecycleState::Paused as u8 {
-                thread::sleep(Duration::from_millis(50));
-                continue;
-            }
-            if state != TtsLifecycleState::Speaking as u8 {
-                return;
-            }
-
-            let step = Duration::from_millis(50).min(sleep_target - slept);
-            thread::sleep(step);
-            slept += step;
-        }
-
-        current += 1;
     }
+}
+
+/// Updates the caption through one chunk's playback, on a clock that stops
+/// while playback is paused. A chunk longer than one caption is shown as
+/// several, each for its share of the audio by character count.
+/// Returns false if the request ended first.
+fn follow_chunk(
+    playback: &ChunkPlayback,
+    chunk: &str,
+    lifecycle_state: &AtomicU8,
+    generation: &AtomicU64,
+    request_id: u64,
+    app_handle: &AppHandle,
+) -> bool {
+    let captions = caption_pages(chunk);
+    let duration = Duration::from_secs_f32(playback.duration_secs);
+    let total_chars = captions.iter().map(|c| c.chars().count()).sum::<usize>() as f32;
+    let mut chars_so_far = 0;
+    let caption_ends: Vec<Duration> = captions
+        .iter()
+        .map(|caption| {
+            chars_so_far += caption.chars().count();
+            duration.mul_f32(chars_so_far as f32 / total_chars)
+        })
+        .collect();
+
+    // show_speaking_overlay already shows the first chunk's first caption.
+    if playback.index > 0 {
+        if let Some(caption) = captions.first() {
+            show_overlay_caption(app_handle, caption);
+        }
+    }
+
+    let mut caption_idx = 0;
+    let mut elapsed = Duration::ZERO;
+    while elapsed < duration {
+        if generation.load(Ordering::SeqCst) != request_id {
+            return false;
+        }
+        let state = lifecycle_state.load(Ordering::SeqCst);
+        if state == TtsLifecycleState::Paused as u8 {
+            thread::sleep(OVERLAY_TICK);
+            continue;
+        }
+        if state != TtsLifecycleState::Speaking as u8 {
+            return false;
+        }
+
+        while caption_idx + 1 < captions.len() && elapsed >= caption_ends[caption_idx] {
+            caption_idx += 1;
+            show_overlay_caption(app_handle, &captions[caption_idx]);
+        }
+
+        // Advance by the time that actually passed, so oversleeping doesn't
+        // accumulate into the overlay lagging behind the audio.
+        let started = Instant::now();
+        thread::sleep(OVERLAY_TICK.min(duration - elapsed));
+        elapsed += started.elapsed();
+    }
+    true
 }
 
 /// Linear crossfade: blend `prev_tail` into the beginning of `samples`.
@@ -990,19 +922,6 @@ fn now_ms() -> u64 {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
-}
-
-fn infer_kokoro_thread_count() -> usize {
-    let cpu_count = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(2);
-    infer_kokoro_thread_count_for_cpu_count(cpu_count)
-}
-
-fn infer_kokoro_thread_count_for_cpu_count(cpu_count: usize) -> usize {
-    // Keep one core free on larger systems so UI/audio and background tasks remain smooth.
-    let reserved_cores = if cpu_count >= 4 { 1 } else { 0 };
-    cpu_count.saturating_sub(reserved_cores).max(1)
 }
 
 pub type TtsEngine = Box<dyn SpeechEngine>;
@@ -1091,20 +1010,18 @@ fn set_idle_and_cleanup_for_request(
     clear_active_request_if_owned(active_request, request_id);
     lifecycle_state.store(TtsLifecycleState::Idle as u8, Ordering::SeqCst);
     clear_sink_if_owned_by_request(current_sink, request_id);
-    hide_speaking_overlay(app_handle);
+    end_speech_ui(app_handle);
     true
+}
+
+/// Hides the overlay and releases the play/pause shortcut, however speech ends.
+fn end_speech_ui(app_handle: &AppHandle) {
+    hide_speaking_overlay(app_handle);
+    crate::shortcut::unregister_play_pause_shortcut(app_handle);
 }
 
 fn clear_active_request_if_owned(active_request: &Arc<AtomicU64>, request_id: u64) {
     let _ = active_request.compare_exchange(request_id, 0, Ordering::SeqCst, Ordering::SeqCst);
-}
-
-fn estimate_kokoro_style_index(chunks: &[String]) -> usize {
-    chunks
-        .iter()
-        .map(|chunk| chunk.chars().filter(|ch| !ch.is_whitespace()).count())
-        .sum::<usize>()
-        .max(1)
 }
 
 fn select_kokoro_voice_for_text(
@@ -1138,53 +1055,23 @@ fn resolve_preferred_voice_selection(
         .cloned()
 }
 
+/// The first voice for `language`, else the first English voice, else the
+/// first voice. `available_voices` is sorted and de-duplicated.
 fn select_voice_for_language(language: &str, available_voices: &[String]) -> String {
-    let mut canonical_voices: Vec<&str> = available_voices
+    voice_prefixes_for_language(language)
         .iter()
-        .filter_map(|voice| {
-            let trimmed = voice.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        })
-        .collect();
-    canonical_voices.sort_unstable();
-    canonical_voices.dedup();
-
-    let prefixes = voice_prefixes_for_language(language);
-    let fallback_prefixes = voice_prefixes_for_language("en-us");
-
-    for prefix in prefixes {
-        if let Some(voice) = canonical_voices
-            .iter()
-            .find(|voice| voice.starts_with(prefix))
-            .copied()
-        {
-            return voice.to_string();
-        }
-    }
-
-    for prefix in fallback_prefixes {
-        if let Some(voice) = canonical_voices
-            .iter()
-            .find(|voice| voice.starts_with(prefix))
-            .copied()
-        {
-            return voice.to_string();
-        }
-    }
-
-    canonical_voices
-        .first()
-        .map(|voice| voice.to_string())
+        .chain(voice_prefixes_for_language("en-us"))
+        .find_map(|prefix| available_voices.iter().find(|v| v.starts_with(prefix)))
+        .or(available_voices.first())
+        .cloned()
         .unwrap_or_else(|| "af_heart".to_string())
 }
 
+/// Voice name prefixes to try for `language`, in order: the default voice
+/// where there is one, then any voice for the language in alphabetical order.
 fn voice_prefixes_for_language(language: &str) -> &'static [&'static str] {
     match language {
-        "en-gb" => &["bf_", "bm_"],
+        "en-gb" => &["bm_lewis", "bf_", "bm_"],
         "es" => &["ef_", "em_"],
         "fr" => &["ff_"],
         "hi" => &["hf_", "hm_"],
@@ -1192,7 +1079,7 @@ fn voice_prefixes_for_language(language: &str) -> &'static [&'static str] {
         "ja" => &["jf_", "jm_"],
         "pt-br" => &["pf_", "pm_"],
         "cmn" => &["zf_", "zm_"],
-        _ => &["af_", "am_"],
+        _ => &["af_heart", "af_", "am_"],
     }
 }
 
@@ -1266,31 +1153,6 @@ pub fn selected_model_id(app_handle: &AppHandle) -> String {
     }
 }
 
-fn resolve_kokoro_model_dir(app_handle: &AppHandle) -> std::result::Result<PathBuf, String> {
-    let app_data_candidate = app_handle
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data directory: {}", e))?
-        .join("models")
-        .join("kokoro");
-    if app_data_candidate.is_dir() {
-        return Ok(app_data_candidate);
-    }
-
-    let resource_candidate = app_handle
-        .path()
-        .resolve("models/kokoro", BaseDirectory::Resource)
-        .map_err(|e| format!("Failed to resolve app resource directory: {}", e))?;
-    if resource_candidate.is_dir() {
-        return Ok(resource_candidate);
-    }
-
-    Err(
-        "Kokoro model directory not found. Expected <AppData>/models/kokoro or bundled resources/models/kokoro."
-            .to_string(),
-    )
-}
-
 fn open_output_stream(app_handle: &AppHandle) -> std::result::Result<MixerDeviceSink, String> {
     let settings = get_settings(app_handle);
     let selected_name = settings
@@ -1323,544 +1185,198 @@ fn open_output_stream(app_handle: &AppHandle) -> std::result::Result<MixerDevice
         .map_err(|e| format!("Failed to open default audio output: {}", e))
 }
 
-/// Soft target for the first chunk, kept small so chunk-1 synthesis finishes
-/// quickly and playback starts almost immediately.
-const FIRST_CHUNK_TARGET_CHARS: usize = 60;
-const CHUNK_TARGET_CHARS: usize = 260;
-const CHUNK_HARD_LIMIT_CHARS: usize = 320;
-const SENTENCE_JOIN_SOFT_LIMIT_CHARS: usize = 380;
+/// Longest first chunk. About 1 s of synthesis on an M1 Max with the uint8 model.
+const FIRST_CHUNK_MAX_CHARS: usize = 80;
 
-/// Chunk sizes ramp up: each chunk is at most as long as all the text queued
-/// before it, so its synthesis overlaps playback of the earlier chunks instead
-/// of starving the player. Jumping straight from a short first chunk to a
-/// full-size one causes audible stalls on near-realtime CPUs.
-fn chunk_target_chars(chars_already_chunked: usize, shorten_first_chunk: bool) -> usize {
-    if !shorten_first_chunk {
-        return CHUNK_TARGET_CHARS;
-    }
-    chars_already_chunked.clamp(FIRST_CHUNK_TARGET_CHARS, CHUNK_TARGET_CHARS)
-}
-
-fn chunked_chars(chunks: &[String]) -> usize {
-    chunks.iter().map(String::len).sum()
-}
-
-/// Pushes `text` as one or more chunks. While the ramp is active, text longer
-/// than the current target is split at a natural clause boundary (never
-/// mid-word) so early chunks stay small enough to keep playback fed.
-fn push_ramped_chunk(chunks: &mut Vec<String>, text: &str, shorten_first_chunk: bool) {
-    let mut rest = text.trim().to_string();
-    loop {
-        let target = chunk_target_chars(chunked_chars(chunks), shorten_first_chunk);
-        if target >= CHUNK_TARGET_CHARS || rest.len() <= target {
-            break;
-        }
-        match split_at_clause_boundary(&rest, target) {
-            (head, Some(tail)) => {
-                chunks.push(head);
-                rest = tail;
-            }
-            (_, None) => break,
-        }
-    }
-    if !rest.is_empty() {
-        chunks.push(rest);
+/// sentencex language code for a voice, e.g. "af_heart" -> "en", "zf_xiaobei" -> "zh".
+fn sentence_language(voice: &str) -> &'static str {
+    match voice_lang(voice) {
+        "en-us" | "en-gb" => "en",
+        "pt-br" => "pt",
+        "cmn" => "zh",
+        lang => lang,
     }
 }
 
-fn split_text_for_playback(text: &str, shorten_first_chunk: bool) -> Vec<String> {
-    let normalized = normalize_text_whitespace(text);
-    if normalized.is_empty() {
-        return vec![];
-    }
-
-    let sentences = split_into_sentences(&normalized);
-    let mut chunks: Vec<String> = Vec::new();
-    let mut current_chunk = String::new();
-
-    for sentence in sentences {
-        let sentence_parts =
-            split_long_segment(sentence, CHUNK_TARGET_CHARS, CHUNK_HARD_LIMIT_CHARS);
-
-        for part in sentence_parts {
-            if current_chunk.is_empty() {
-                current_chunk.push_str(part);
-                continue;
-            }
-
-            let current_target = chunk_target_chars(chunked_chars(&chunks), shorten_first_chunk);
-
-            let candidate_len = current_chunk.len() + 1 + part.len();
-            if candidate_len <= current_target
-                || (candidate_len <= SENTENCE_JOIN_SOFT_LIMIT_CHARS
-                    && current_chunk.len() < current_target / 2)
-            {
-                current_chunk.push(' ');
-                current_chunk.push_str(part);
-                continue;
-            }
-
-            push_ramped_chunk(&mut chunks, &current_chunk, shorten_first_chunk);
-            current_chunk.clear();
-            current_chunk.push_str(part);
+/// Splits text into sentences to synthesize one at a time, as kokoro.js does.
+/// A chunk may be at most as long as the text queued before it (or
+/// `FIRST_CHUNK_MAX_CHARS`), so playback never waits for synthesis while
+/// synthesis runs at least twice as fast as playback.
+fn split_for_playback(text: &str, lang: &str) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut queued_chars = 0;
+    for sentence in sentencex::segment(lang, text) {
+        let mut rest = sentence.trim();
+        while !rest.is_empty() {
+            let budget = queued_chars.max(FIRST_CHUNK_MAX_CHARS);
+            let end = clause_end(rest, budget).unwrap_or(rest.len());
+            let chunk = rest[..end].trim();
+            queued_chars += chunk.chars().count();
+            chunks.push(chunk.to_string());
+            rest = rest[end..].trim_start();
         }
     }
-
-    push_ramped_chunk(&mut chunks, &current_chunk, shorten_first_chunk);
-
-    if chunks.is_empty() {
-        vec![normalized]
-    } else {
-        chunks
-    }
+    chunks
 }
 
-/// Split text at the best natural boundary near `target` chars.
-///
-/// Scans the window `[target/2 .. target*2]` for sentence-ending punctuation
-/// (`.!?`), clause boundaries (`,;:`), and closing brackets/parens (`)]`).
-/// Among all candidates the one closest to `target` wins — this keeps the
-/// first chunk near the ideal size without favouring an awkward split just
-/// because it is a comma rather than a closing paren.
-///
-/// If no natural boundary is found, returns the whole text unsplit — a longer
-/// first chunk is preferable to a jarring mid-word break.
-fn split_at_clause_boundary(text: &str, target: usize) -> (String, Option<String>) {
-    let search_limit = (target * 2).min(text.len());
-    let min_pos = target / 2;
-
-    // (position, effective_distance) — lower distance wins.
-    // Sentence-end and closing-bracket boundaries get a bonus (reduced
-    // effective distance) so that a slightly farther `.` or `)` is preferred
-    // over a nearby `,` when both are close to `target`.  This avoids
-    // splitting inside parentheticals or between "August 19," and "1946)".
-    const STRONG_BOUNDARY_BONUS: usize = 10;
-    let mut best: Option<(usize, usize)> = None; // (pos, effective_distance)
-
-    for (idx, ch) in text.char_indices() {
-        let pos = idx + ch.len_utf8();
-        if pos < min_pos {
-            continue;
-        }
-        if idx > search_limit {
-            break;
-        }
-
-        let ch_len = ch.len_utf8();
-        if is_punctuation_between_ascii_digits(text, idx, ch_len) {
-            continue;
-        }
-
-        let is_strong = is_sentence_boundary_char(ch) || matches!(ch, ')' | ']');
-        let is_weak = is_clause_boundary_char(ch);
-
-        if is_strong || is_weak {
-            let raw_dist = pos.abs_diff(target);
-            let eff_dist = if is_strong {
-                raw_dist.saturating_sub(STRONG_BOUNDARY_BONUS)
-            } else {
-                raw_dist
-            };
-            if best.is_none() || eff_dist < best.unwrap().1 {
-                best = Some((pos, eff_dist));
-            }
-        }
-    }
-
-    match best {
-        Some((pos, _)) if pos < text.len() => {
-            let head = text[..pos].trim().to_string();
-            let tail = text[pos..].trim().to_string();
-            if tail.is_empty() {
-                (head, None)
-            } else {
-                (head, Some(tail))
-            }
-        }
-        _ => {
-            // No good boundary found — keep the text whole rather than
-            // introducing a mid-word break.
-            (text.trim().to_string(), None)
-        }
-    }
+/// When `text` is longer than `budget` characters, returns the byte index just
+/// after its last clause boundary within `budget`, trying Kokoro's split points
+/// in order (`:;`, then `,—`), as kokoro's `waterfall_last` does. ASCII marks
+/// count only before a space, so "3,5" and "10:30" stay whole.
+fn clause_end(text: &str, budget: usize) -> Option<usize> {
+    let limit = text.char_indices().nth(budget)?.0;
+    [":;：；", ",—，、"].into_iter().find_map(|marks| {
+        text[..limit].char_indices().rev().find_map(|(i, ch)| {
+            let end = i + ch.len_utf8();
+            let boundary = marks.contains(ch)
+                && (!ch.is_ascii() || text[end..].starts_with(char::is_whitespace));
+            boundary.then_some(end)
+        })
+    })
 }
 
-fn normalize_text_whitespace(text: &str) -> String {
-    let mut normalized = String::with_capacity(text.len());
-    let mut in_whitespace = false;
+/// Most characters the overlay shows at once: about two lines of its text
+/// box (see SpeakingOverlay.css). Longer chunks are shown as several captions.
+const CAPTION_MAX_CHARS: usize = 100;
 
-    for ch in text.chars() {
-        if ch.is_whitespace() {
-            if !in_whitespace {
-                normalized.push(' ');
-                in_whitespace = true;
-            }
-        } else {
-            normalized.push(ch);
-            in_whitespace = false;
+/// Splits a chunk into captions that fit the overlay, breaking between words
+/// into captions of similar length.
+fn caption_pages(text: &str) -> Vec<String> {
+    let total = text.chars().count();
+    let target = total.div_ceil(total.div_ceil(CAPTION_MAX_CHARS).max(1));
+    let mut captions = Vec::new();
+    let mut caption = String::new();
+    for word in text.split_whitespace() {
+        if !caption.is_empty() {
+            caption.push(' ');
+        }
+        caption.push_str(word);
+        if caption.chars().count() >= target {
+            captions.push(std::mem::take(&mut caption));
         }
     }
-
-    normalized.trim().to_string()
+    if !caption.is_empty() {
+        captions.push(caption);
+    }
+    captions
 }
 
-fn split_into_sentences(text: &str) -> Vec<&str> {
-    let mut sentences = Vec::new();
-    let mut start = 0usize;
-    let bytes = text.as_bytes();
-
-    for (idx, ch) in text.char_indices() {
-        if !is_sentence_boundary_char(ch) {
-            continue;
-        }
-
-        let ch_len = ch.len_utf8();
-        if is_punctuation_between_ascii_digits(text, idx, ch_len) {
-            continue;
-        }
-
-        let next_idx = idx + ch_len;
-        let next_is_boundary = next_idx >= bytes.len()
-            || bytes[next_idx].is_ascii_whitespace()
-            || matches!(bytes[next_idx], b'"' | b'\'' | b')' | b']');
-        if !next_is_boundary {
-            continue;
-        }
-
-        let segment = text[start..next_idx].trim();
-        if !segment.is_empty() {
-            sentences.push(segment);
-        }
-        start = next_idx;
-    }
-
-    if start < text.len() {
-        let trailing = text[start..].trim();
-        if !trailing.is_empty() {
-            sentences.push(trailing);
-        }
-    }
-
-    if sentences.is_empty() {
-        vec![text]
-    } else {
-        sentences
-    }
-}
-
-fn split_long_segment(segment: &str, target: usize, hard_limit: usize) -> Vec<&str> {
-    if segment.len() <= hard_limit {
-        return vec![segment];
-    }
-
-    let mut parts = Vec::new();
-    let mut offset = 0usize;
-    while offset < segment.len() {
-        let remaining = &segment[offset..];
-        if remaining.len() <= hard_limit {
-            parts.push(remaining.trim());
-            break;
-        }
-
-        let boundary = find_split_index(remaining, target, hard_limit);
-        let piece = remaining[..boundary].trim();
-        if !piece.is_empty() {
-            parts.push(piece);
-        }
-        offset += boundary;
-    }
-
-    parts
-}
-
-fn find_split_index(text: &str, target: usize, hard_limit: usize) -> usize {
-    let mut last_sentence = None;
-    let mut last_clause = None;
-    let mut last_space = None;
-
-    for (idx, ch) in text.char_indices() {
-        if idx > hard_limit {
-            break;
-        }
-        let ch_len = ch.len_utf8();
-        let is_numeric_punctuation = is_punctuation_between_ascii_digits(text, idx, ch_len);
-        if ch.is_whitespace() {
-            last_space = Some(idx);
-        }
-        if is_sentence_boundary_char(ch) {
-            if !is_numeric_punctuation {
-                last_sentence = Some(idx + ch_len);
-            }
-        } else if is_clause_boundary_char(ch) && !is_numeric_punctuation {
-            last_clause = Some(idx + ch_len);
-        }
-    }
-
-    if let Some(idx) = last_sentence.filter(|idx| *idx >= target / 2 && *idx <= hard_limit) {
-        return idx;
-    }
-    if let Some(idx) = last_clause.filter(|idx| *idx >= target / 2 && *idx <= hard_limit) {
-        return idx;
-    }
-    if let Some(idx) = last_space.filter(|idx| *idx >= target / 2 && *idx <= hard_limit) {
-        return idx;
-    }
-
-    let fallback = text
-        .char_indices()
-        .find(|(idx, _)| *idx >= hard_limit)
-        .map(|(idx, _)| idx)
-        .unwrap_or(text.len());
-
-    adjust_split_index_for_numeric_connector(text, fallback)
-}
-
-fn is_sentence_boundary_char(ch: char) -> bool {
-    matches!(ch, '.' | '!' | '?' | '…')
-}
-
-fn is_clause_boundary_char(ch: char) -> bool {
-    matches!(ch, ',' | ';' | ':')
-}
-
-fn is_punctuation_between_ascii_digits(text: &str, idx: usize, ch_len: usize) -> bool {
-    let ch = text[idx..idx + ch_len].chars().next();
-    if !matches!(ch, Some('.' | ',')) {
-        return false;
-    }
-
-    let prev = text[..idx].chars().next_back();
-    let next = text[idx + ch_len..].chars().next();
-
-    matches!(
-        (prev, next),
-        (Some(left), Some(right)) if left.is_ascii_digit() && right.is_ascii_digit()
-    )
-}
-
-fn adjust_split_index_for_numeric_connector(text: &str, idx: usize) -> usize {
-    if idx == 0 || idx >= text.len() || !split_breaks_numeric_connector(text, idx) {
-        return idx;
-    }
-
-    let mut forward = idx;
-    while forward < text.len() && split_breaks_numeric_connector(text, forward) {
-        let Some(next_ch) = text[forward..].chars().next() else {
-            break;
-        };
-        forward += next_ch.len_utf8();
-    }
-    if !split_breaks_numeric_connector(text, forward) {
-        return forward;
-    }
-
-    let mut backward = idx;
-    while backward > 0 && split_breaks_numeric_connector(text, backward) {
-        let Some((prev_idx, _)) = text[..backward].char_indices().next_back() else {
-            break;
-        };
-        backward = prev_idx;
-    }
-    backward
-}
-
-fn split_breaks_numeric_connector(text: &str, idx: usize) -> bool {
-    if idx == 0 || idx >= text.len() {
-        return false;
-    }
-
-    let prev = text[..idx].chars().next_back();
-    let next = text[idx..].chars().next();
-
-    // Split between "2" and ".0"
-    let next_breaks = matches!(next, Some('.' | ','))
-        && prev.map(|c| c.is_ascii_digit()).unwrap_or(false)
-        && text[idx + next.unwrap().len_utf8()..]
-            .chars()
-            .next()
-            .map(|c| c.is_ascii_digit())
-            .unwrap_or(false);
-
-    if next_breaks {
-        return true;
-    }
-
-    // Split between "2." and "0"
-    matches!(prev, Some('.' | ','))
-        && next.map(|c| c.is_ascii_digit()).unwrap_or(false)
-        && text[..idx - prev.unwrap().len_utf8()]
-            .chars()
-            .next_back()
-            .map(|c| c.is_ascii_digit())
-            .unwrap_or(false)
-}
+/// How often the overlay follows playback.
+const OVERLAY_TICK: Duration = Duration::from_millis(50);
 
 #[cfg(test)]
 mod tests {
     use super::{
-        chunk_target_chars, estimate_kokoro_style_index, find_split_index,
-        infer_kokoro_thread_count_for_cpu_count, normalize_kokoro_language_code, request_is_active,
-        select_kokoro_voice_for_text, select_voice_for_language, split_into_sentences,
-        split_text_for_playback, take_engine_for_active_request, CHUNK_TARGET_CHARS,
-        FIRST_CHUNK_TARGET_CHARS, SENTENCE_JOIN_SOFT_LIMIT_CHARS,
+        caption_pages, normalize_kokoro_language_code, request_is_active,
+        select_kokoro_voice_for_text, select_voice_for_language, sentence_language,
+        split_for_playback, take_engine_for_active_request, CAPTION_MAX_CHARS,
+        FIRST_CHUNK_MAX_CHARS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::Duration;
 
-    #[test]
-    fn keeps_sentence_boundaries_for_short_text() {
-        let chunks = split_text_for_playback("First sentence. Second sentence?", true);
-        assert_eq!(chunks, vec!["First sentence. Second sentence?"]);
-    }
-
-    #[test]
-    fn splits_long_text_without_empty_chunks() {
-        let text = "This is a long sentence with several clauses, and it keeps going so we can force a split point near punctuation. \
-            Here is another sentence with enough additional words to exceed the hard limit while still keeping punctuation intact.";
-        let chunks = split_text_for_playback(&text.repeat(8), true);
-        assert!(!chunks.is_empty());
-        assert!(chunks.iter().all(|chunk| !chunk.trim().is_empty()));
-    }
-
-    #[test]
-    fn keeps_decimal_numbers_in_sentence_splitting() {
-        let sentences = split_into_sentences("Version 2.0 is out. Install now.");
-        assert_eq!(sentences, vec!["Version 2.0 is out.", "Install now."]);
-    }
-
-    #[test]
-    fn does_not_use_decimal_or_comma_between_digits_as_chunk_boundary() {
-        let decimal_text = format!("{}2.0 {}", "word ".repeat(40), "word ".repeat(40));
-        let decimal_chunks = split_text_for_playback(&decimal_text, true);
-        for pair in decimal_chunks.windows(2) {
-            assert!(!(pair[0].trim_end().ends_with("2.") && pair[1].trim_start().starts_with('0')));
-        }
-
-        let comma_text = format!("{}1,000 {}", "word ".repeat(40), "word ".repeat(40));
-        let comma_chunks = split_text_for_playback(&comma_text, true);
-        for pair in comma_chunks.windows(2) {
-            assert!(
-                !(pair[0].trim_end().ends_with("1,") && pair[1].trim_start().starts_with("000"))
-            );
-        }
-    }
-
-    #[test]
-    fn fallback_split_does_not_cut_inside_decimal_token() {
-        let text = "prefixv2.0suffix";
-        let dot_idx = text.find('.').expect("decimal point should exist");
-        let split_idx = find_split_index(text, dot_idx, dot_idx);
-        assert_eq!(split_idx, dot_idx + 2);
-    }
-
-    #[test]
-    fn split_index_skips_numeric_decimal_boundary() {
-        let text = "alpha beta gamma 2.0 delta epsilon";
-        let decimal_boundary = text.find('.').expect("decimal point should exist") + 1;
-        let split_idx = find_split_index(text, 12, decimal_boundary);
-        assert_ne!(split_idx, decimal_boundary);
-    }
-
-    #[test]
-    fn first_chunk_splits_at_clause_boundary_not_mid_word() {
-        // First sentence is 171 chars — well over FIRST_CHUNK_TARGET_CHARS (60).
-        // The chunker should split at the closing paren (a strong boundary)
-        // rather than at a mid-sentence word boundary.
-        let text = "William Jefferson Clinton (né Blythe III; born August 19, 1946) \
-            is an American politician and lawyer who served as the 42nd president \
-            of the United States from 1993 to 2001. A member of the Democratic \
-            Party, he previously served as the attorney general of Arkansas.";
-        let chunks = split_text_for_playback(text, true);
-        assert!(chunks.len() >= 2, "should split into multiple chunks");
-        // First chunk must end at the closing paren — a natural clause boundary.
-        assert!(
-            chunks[0].ends_with(')') || chunks[0].ends_with('.'),
-            "first chunk should end at a natural boundary, got: {:?}",
-            chunks[0]
-        );
-        // First chunk should be well under 100 chars for fast synthesis.
-        assert!(
-            chunks[0].len() <= 100,
-            "first chunk should be ≤100 chars for fast synthesis, got {} chars",
-            chunks[0].len()
-        );
-    }
-
     fn words(text: &str) -> Vec<&str> {
         text.split_whitespace().collect()
     }
 
     #[test]
-    fn chunking_preserves_every_word_and_punctuation_mark_in_order() {
-        let text = "Hello, world! This is Parrot; it reads text aloud. Does it pause? \
-                    Yes: at commas, periods, and colons. "
-            .repeat(12);
-        for shorten_first_chunk in [true, false] {
-            let chunks = split_text_for_playback(&text, shorten_first_chunk);
-            assert!(chunks.len() > 1);
-            assert_eq!(words(&chunks.join(" ")), words(&text));
-        }
+    fn speaks_one_sentence_per_chunk() {
+        let chunks = split_for_playback("First sentence. Second sentence? Third!", "en");
+        assert_eq!(chunks, ["First sentence.", "Second sentence?", "Third!"]);
     }
 
     #[test]
-    fn chunks_never_exceed_the_hard_limit() {
-        let long_sentence = "word ".repeat(400);
-        let text = format!("{long_sentence}. Short tail sentence.");
-        for shorten_first_chunk in [true, false] {
-            for chunk in split_text_for_playback(&text, shorten_first_chunk) {
-                assert!(!chunk.trim().is_empty());
-                assert!(
-                    chunk.len() <= SENTENCE_JOIN_SOFT_LIMIT_CHARS,
-                    "chunk too long: {} chars",
-                    chunk.len()
-                );
-            }
-        }
+    fn keeps_abbreviations_and_numbers_inside_sentences() {
+        let chunks = split_for_playback(
+            "Dr. Smith paid $3.50 for it! Then he left at 7 p.m. on Jan. 5.",
+            "en",
+        );
+        assert_eq!(
+            chunks,
+            [
+                "Dr. Smith paid $3.50 for it!",
+                "Then he left at 7 p.m. on Jan. 5."
+            ]
+        );
     }
 
     #[test]
-    fn fast_first_response_keeps_first_chunk_short() {
-        let text =
-            "The quick brown fox jumps over the lazy dog, then runs into the forest. ".repeat(10);
-        let fast = split_text_for_playback(&text, true);
-        let normal = split_text_for_playback(&text, false);
-        assert!(fast[0].len() <= FIRST_CHUNK_TARGET_CHARS + 20);
-        assert!(normal[0].len() > fast[0].len());
+    fn splits_cjk_and_hindi_sentences() {
+        assert_eq!(
+            split_for_playback("政府宣布了新的经济措施。明年开始实施！", "zh"),
+            ["政府宣布了新的经济措施。", "明年开始实施！"]
+        );
+        assert_eq!(
+            split_for_playback("सरकार ने घोषणा की। यह अच्छा है।", "hi").len(),
+            2
+        );
     }
 
     #[test]
-    fn empty_or_whitespace_text_yields_no_chunks() {
-        assert!(split_text_for_playback("", true).is_empty());
-        assert!(split_text_for_playback("   \n\t ", false).is_empty());
+    fn long_first_sentence_splits_at_its_last_clause_within_budget() {
+        let text = "I am a computer architect and SoC designer, working across architecture, \
+                    systems, and VLSI design for emerging AI workloads.";
+        let chunks = split_for_playback(text, "en");
+        assert!(chunks.len() > 1);
+        assert!(chunks[0].chars().count() <= FIRST_CHUNK_MAX_CHARS);
+        assert!(chunks[0].ends_with(','), "{:?}", chunks[0]);
+        assert_eq!(words(&chunks.join(" ")), words(text));
     }
 
     #[test]
-    fn early_chunks_ramp_up_to_full_size_when_fast_first_response_enabled() {
-        let paragraph = "This sentence has about sixty characters in it, roughly. ";
-        let text = paragraph.repeat(20);
-        let chunks = split_text_for_playback(&text, true);
-        assert!(chunks.len() > 3);
-        assert!(chunks[0].len() <= FIRST_CHUNK_TARGET_CHARS);
+    fn later_chunks_grow_with_the_text_queued_before_them() {
+        let text = format!(
+            "Hi there. {}",
+            "This clause has some words, and so does this one, ".repeat(8) + "the end."
+        );
+        let chunks = split_for_playback(&text, "en");
         let mut queued = 0;
-        for chunk in &chunks[..chunks.len() - 1] {
-            assert!(chunk.len() <= queued.max(FIRST_CHUNK_TARGET_CHARS) + paragraph.len());
-            queued += chunk.len();
+        for chunk in &chunks {
+            let len = chunk.chars().count();
+            assert!(len <= queued.max(FIRST_CHUNK_MAX_CHARS), "{chunk:?}");
+            queued += len;
         }
-        assert!(chunks
-            .iter()
-            .any(|chunk| chunk.len() > CHUNK_TARGET_CHARS / 2));
         assert_eq!(words(&chunks.join(" ")), words(&text));
     }
 
     #[test]
-    fn chunk_targets_ramp_up_only_with_fast_first_response() {
-        assert_eq!(chunk_target_chars(0, true), FIRST_CHUNK_TARGET_CHARS);
-        assert_eq!(chunk_target_chars(100, true), 100);
-        assert_eq!(chunk_target_chars(10_000, true), CHUNK_TARGET_CHARS);
-        assert_eq!(chunk_target_chars(0, false), CHUNK_TARGET_CHARS);
-        assert_eq!(chunk_target_chars(100, false), CHUNK_TARGET_CHARS);
+    fn does_not_split_inside_numbers_or_times() {
+        let text = format!(
+            "{} 3,5 and 10:30 {}.",
+            "word ".repeat(15),
+            "word ".repeat(15)
+        );
+        for chunk in split_for_playback(&text, "en") {
+            assert!(
+                !chunk.ends_with("3,") && !chunk.ends_with("10:"),
+                "{chunk:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn splits_cjk_clauses_without_spaces() {
+        let text = format!("{}，{}。", "经".repeat(70), "济".repeat(30));
+        let chunks = split_for_playback(&text, "zh");
+        assert_eq!(chunks[0], format!("{}，", "经".repeat(70)));
+    }
+
+    #[test]
+    fn empty_or_whitespace_text_yields_no_chunks() {
+        assert!(split_for_playback("", "en").is_empty());
+        assert!(split_for_playback("   \n\t ", "en").is_empty());
+    }
+
+    #[test]
+    fn maps_voices_to_sentence_languages() {
+        assert_eq!(sentence_language("af_heart"), "en");
+        assert_eq!(sentence_language("bf_emma"), "en");
+        assert_eq!(sentence_language("pf_dora"), "pt");
+        assert_eq!(sentence_language("zf_xiaobei"), "zh");
+        assert_eq!(sentence_language("jf_alpha"), "ja");
+        assert_eq!(sentence_language("hf_alpha"), "hi");
     }
 
     /// Models the single-engine pipeline: chunks are synthesized one after
@@ -1899,7 +1415,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
 
     #[test]
     fn multi_paragraph_playback_does_not_stall_at_near_realtime_synthesis() {
-        let chunks = split_text_for_playback(MULTI_PARAGRAPH_TEXT, true);
+        let chunks = split_for_playback(MULTI_PARAGRAPH_TEXT, "en");
         assert_eq!(words(&chunks.join(" ")), words(MULTI_PARAGRAPH_TEXT));
         for rtf in [0.3, 0.4, 0.5] {
             let stall = simulated_playback_stall_secs(&chunks, rtf);
@@ -1913,29 +1429,11 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
     #[test]
     fn long_text_playback_does_not_stall_at_near_realtime_synthesis() {
         let text = MULTI_PARAGRAPH_TEXT.repeat(6);
-        let chunks = split_text_for_playback(&text, true);
+        let chunks = split_for_playback(&text, "en");
         for rtf in [0.3, 0.4, 0.5] {
             let stall = simulated_playback_stall_secs(&chunks, rtf);
             assert!(stall < 0.25, "rtf={rtf}: player stalled {stall:.2}s");
         }
-    }
-
-    #[test]
-    fn kokoro_tuning_uses_all_cores_on_constrained_cpu() {
-        // 2 CPUs → no cores reserved → all 2 threads available
-        assert_eq!(infer_kokoro_thread_count_for_cpu_count(2), 2);
-    }
-
-    #[test]
-    fn kokoro_tuning_reserves_one_core_on_larger_cpu() {
-        // 8 CPUs → 1 core reserved for UI/audio → 7 threads available
-        assert_eq!(infer_kokoro_thread_count_for_cpu_count(8), 7);
-    }
-
-    #[test]
-    fn style_index_estimate_is_non_zero() {
-        let chunks = vec!["Hello world.".to_string(), "How are you?".to_string()];
-        assert!(estimate_kokoro_style_index(&chunks) > 0);
     }
 
     #[test]
@@ -1988,6 +1486,47 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         assert!(select_voice_for_language("ja", &voices).starts_with("jf_"));
         assert!(select_voice_for_language("pt-br", &voices).starts_with("pf_"));
         assert!(select_voice_for_language("cmn", &voices).starts_with("zf_"));
+    }
+
+    #[test]
+    fn english_defaults_to_heart_and_lewis() {
+        // Sorted like the real voice pack, where alloy and alice sort first.
+        let voices: Vec<String> = [
+            "af_alloy",
+            "af_bella",
+            "af_heart",
+            "am_adam",
+            "bf_alice",
+            "bf_emma",
+            "bm_daniel",
+            "bm_lewis",
+        ]
+        .map(String::from)
+        .to_vec();
+
+        assert_eq!(
+            select_kokoro_voice_for_text(Some("en-US"), None, &voices),
+            "af_heart"
+        );
+        assert_eq!(
+            select_kokoro_voice_for_text(Some("en-GB"), None, &voices),
+            "bm_lewis"
+        );
+        // Languages without a voice fall back to the English default.
+        assert_eq!(
+            select_kokoro_voice_for_text(Some("de"), None, &voices),
+            "af_heart"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_the_first_voice_when_the_default_is_missing() {
+        let voices: Vec<String> = ["af_alloy", "af_bella", "bf_alice"]
+            .map(String::from)
+            .to_vec();
+
+        assert_eq!(select_voice_for_language("en-us", &voices), "af_alloy");
+        assert_eq!(select_voice_for_language("en-gb", &voices), "bf_alice");
     }
 
     #[test]
@@ -2052,5 +1591,29 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
             worker.join().expect("worker thread should join"),
             "take_engine should abort when request is cancelled"
         );
+    }
+
+    #[test]
+    fn short_chunk_is_one_caption() {
+        assert_eq!(caption_pages("Hello there."), vec!["Hello there."]);
+    }
+
+    #[test]
+    fn long_chunk_splits_into_similar_captions_between_words() {
+        let text = "Before that, I studied computer science at UC Berkeley, where I \
+                    co-authored GEPA, an evolutionary algorithm that lets AI systems \
+                    improve by reflecting on their own prior attempts at a task, without \
+                    retraining model weights.";
+        let captions = caption_pages(text);
+        assert_eq!(captions.len(), 3);
+        assert_eq!(captions.join(" "), text);
+        let longest_word = text
+            .split_whitespace()
+            .map(|w| w.chars().count())
+            .max()
+            .unwrap();
+        for caption in &captions {
+            assert!(caption.chars().count() <= CAPTION_MAX_CHARS + longest_word);
+        }
     }
 }

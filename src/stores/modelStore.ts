@@ -4,14 +4,14 @@ import { produce } from "immer";
 import { listen } from "@tauri-apps/api/event";
 import { commands, type ModelInfo } from "@/bindings";
 
-interface DownloadProgress {
+export interface DownloadProgress {
   model_id: string;
   downloaded: number;
   total: number;
   percentage: number;
 }
 
-interface DownloadStats {
+export interface DownloadStats {
   startTime: number;
   lastUpdate: number;
   totalDownloaded: number;
@@ -23,34 +23,18 @@ interface ModelsStore {
   models: ModelInfo[];
   currentModel: string;
   downloadingModels: Record<string, true>;
-  extractingModels: Record<string, true>;
   downloadProgress: Record<string, DownloadProgress>;
   downloadStats: Record<string, DownloadStats>;
   loading: boolean;
-  error: string | null;
-  hasAnyModels: boolean;
-  isFirstRun: boolean;
   initialized: boolean;
 
-  // Actions
   initialize: () => Promise<void>;
   loadModels: () => Promise<void>;
   loadCurrentModel: () => Promise<void>;
-  checkFirstRun: () => Promise<boolean>;
   selectModel: (modelId: string) => Promise<boolean>;
   downloadModel: (modelId: string) => Promise<boolean>;
   cancelDownload: (modelId: string) => Promise<boolean>;
   deleteModel: (modelId: string) => Promise<boolean>;
-  getModelInfo: (modelId: string) => ModelInfo | undefined;
-  isModelDownloading: (modelId: string) => boolean;
-  isModelExtracting: (modelId: string) => boolean;
-  getDownloadProgress: (modelId: string) => DownloadProgress | undefined;
-
-  // Internal setters
-  setModels: (models: ModelInfo[]) => void;
-  setCurrentModel: (modelId: string) => void;
-  setError: (error: string | null) => void;
-  setLoading: (loading: boolean) => void;
 }
 
 export const useModelStore = create<ModelsStore>()(
@@ -58,26 +42,16 @@ export const useModelStore = create<ModelsStore>()(
     models: [],
     currentModel: "",
     downloadingModels: {},
-    extractingModels: {},
     downloadProgress: {},
     downloadStats: {},
     loading: true,
-    error: null,
-    hasAnyModels: false,
-    isFirstRun: false,
     initialized: false,
-
-    // Internal setters
-    setModels: (models) => set({ models }),
-    setCurrentModel: (currentModel) => set({ currentModel }),
-    setError: (error) => set({ error }),
-    setLoading: (loading) => set({ loading }),
 
     loadModels: async () => {
       try {
         const result = await commands.getAvailableModels();
         if (result.status === "ok") {
-          set({ models: result.data, error: null });
+          set({ models: result.data });
 
           // Sync downloading state from backend
           set(
@@ -104,10 +78,10 @@ export const useModelStore = create<ModelsStore>()(
             }),
           );
         } else {
-          set({ error: `Failed to load models: ${result.error}` });
+          console.error("Failed to load models:", result.error);
         }
       } catch (err) {
-        set({ error: `Failed to load models: ${err}` });
+        console.error("Failed to load models:", err);
       } finally {
         set({ loading: false });
       }
@@ -124,82 +98,56 @@ export const useModelStore = create<ModelsStore>()(
       }
     },
 
-    checkFirstRun: async () => {
-      try {
-        const result = await commands.hasAnyModelsAvailable();
-        if (result.status === "ok") {
-          const hasModels = result.data;
-          set({ hasAnyModels: hasModels, isFirstRun: !hasModels });
-          return !hasModels;
-        }
-        return false;
-      } catch (err) {
-        console.error("Failed to check model availability:", err);
-        return false;
-      }
-    },
-
     selectModel: async (modelId: string) => {
       try {
-        set({ error: null });
         const result = await commands.setActiveModel(modelId);
         if (result.status === "ok") {
-          set({
-            currentModel: modelId,
-            isFirstRun: false,
-            hasAnyModels: true,
-          });
+          set({ currentModel: modelId });
           return true;
-        } else {
-          set({ error: `Failed to switch to model: ${result.error}` });
-          return false;
         }
+        console.error("Failed to switch to model:", result.error);
+        return false;
       } catch (err) {
-        set({ error: `Failed to switch to model: ${err}` });
+        console.error("Failed to switch to model:", err);
         return false;
       }
     },
 
     downloadModel: async (modelId: string) => {
-      try {
-        set({ error: null });
-        set(
-          produce((state) => {
-            state.downloadingModels[modelId] = true;
-            state.downloadProgress[modelId] = {
-              model_id: modelId,
-              downloaded: 0,
-              total: 0,
-              percentage: 0,
-            };
-          }),
-        );
-        const result = await commands.downloadModel(modelId);
-        if (result.status === "ok") {
-          return true;
-        } else {
-          set({ error: `Failed to download model: ${result.error}` });
-          set(
-            produce((state) => {
-              delete state.downloadingModels[modelId];
-            }),
-          );
-          return false;
-        }
-      } catch (err) {
-        set({ error: `Failed to download model: ${err}` });
+      set(
+        produce((state) => {
+          state.downloadingModels[modelId] = true;
+          state.downloadProgress[modelId] = {
+            model_id: modelId,
+            downloaded: 0,
+            total: 0,
+            percentage: 0,
+          };
+        }),
+      );
+      const stopDownloading = () =>
         set(
           produce((state) => {
             delete state.downloadingModels[modelId];
           }),
         );
+      try {
+        const result = await commands.downloadModel(modelId);
+        if (result.status === "ok") {
+          return true;
+        }
+        console.error("Failed to download model:", result.error);
+        stopDownloading();
+        return false;
+      } catch (err) {
+        console.error("Failed to download model:", err);
+        stopDownloading();
         return false;
       }
     },
 
     cancelDownload: async (modelId: string) => {
       try {
-        set({ error: null });
         const result = await commands.cancelDownload(modelId);
         if (result.status === "ok") {
           set(
@@ -213,57 +161,38 @@ export const useModelStore = create<ModelsStore>()(
           // Reload models to sync with backend state
           await get().loadModels();
           return true;
-        } else {
-          set({ error: `Failed to cancel download: ${result.error}` });
-          return false;
         }
+        console.error("Failed to cancel download:", result.error);
+        return false;
       } catch (err) {
-        set({ error: `Failed to cancel download: ${err}` });
+        console.error("Failed to cancel download:", err);
         return false;
       }
     },
 
     deleteModel: async (modelId: string) => {
       try {
-        set({ error: null });
         const result = await commands.deleteModel(modelId);
         if (result.status === "ok") {
           await get().loadModels();
           await get().loadCurrentModel();
           return true;
-        } else {
-          set({ error: `Failed to delete model: ${result.error}` });
-          return false;
         }
+        console.error("Failed to delete model:", result.error);
+        return false;
       } catch (err) {
-        set({ error: `Failed to delete model: ${err}` });
+        console.error("Failed to delete model:", err);
         return false;
       }
-    },
-
-    getModelInfo: (modelId: string) => {
-      return get().models.find((model) => model.id === modelId);
-    },
-
-    isModelDownloading: (modelId: string) => {
-      return modelId in get().downloadingModels;
-    },
-
-    isModelExtracting: (modelId: string) => {
-      return modelId in get().extractingModels;
-    },
-
-    getDownloadProgress: (modelId: string) => {
-      return get().downloadProgress[modelId];
     },
 
     initialize: async () => {
       if (get().initialized) return;
 
-      const { loadModels, loadCurrentModel, checkFirstRun } = get();
+      const { loadModels, loadCurrentModel } = get();
 
       // Load initial data
-      await Promise.all([loadModels(), loadCurrentModel(), checkFirstRun()]);
+      await Promise.all([loadModels(), loadCurrentModel()]);
 
       // Set up event listeners
       listen<DownloadProgress>("model-download-progress", (event) => {
@@ -322,38 +251,6 @@ export const useModelStore = create<ModelsStore>()(
         );
         get().loadModels();
       });
-
-      listen<string>("model-extraction-started", (event) => {
-        const modelId = event.payload;
-        set(
-          produce((state) => {
-            state.extractingModels[modelId] = true;
-          }),
-        );
-      });
-
-      listen<string>("model-extraction-completed", (event) => {
-        const modelId = event.payload;
-        set(
-          produce((state) => {
-            delete state.extractingModels[modelId];
-          }),
-        );
-        get().loadModels();
-      });
-
-      listen<{ model_id: string; error: string }>(
-        "model-extraction-failed",
-        (event) => {
-          const modelId = event.payload.model_id;
-          set(
-            produce((state) => {
-              delete state.extractingModels[modelId];
-              state.error = `Failed to extract model: ${event.payload.error}`;
-            }),
-          );
-        },
-      );
 
       listen<string>("model-download-cancelled", (event) => {
         const modelId = event.payload;

@@ -6,49 +6,39 @@ import { Copy, Star, Check, Trash2, FolderOpen } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readFile } from "@tauri-apps/plugin-fs";
+import { toast } from "sonner";
 import { commands, type HistoryEntry } from "@/bindings";
 import { formatDateTime } from "@/utils/dateFormat";
 import { useOsType } from "@/hooks/useOsType";
-
-interface OpenHistoryButtonProps {
-  onClick: () => void;
-  label: string;
-}
-
-const OpenHistoryButton: React.FC<OpenHistoryButtonProps> = ({
-  onClick,
-  label,
-}) => (
-  <Button
-    onClick={onClick}
-    variant="secondary"
-    size="sm"
-    className="flex items-center gap-2"
-    title={label}
-  >
-    <FolderOpen className="w-4 h-4" />
-    <span>{label}</span>
-  </Button>
-);
 
 export const HistorySettings: React.FC = () => {
   const { t } = useTranslation();
   const osType = useOsType();
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  // True when the backend couldn't open the history database.
+  const [unavailable, setUnavailable] = useState(false);
 
-  const loadHistoryEntries = useCallback(async () => {
-    try {
-      const result = await commands.getHistoryEntries();
-      if (result.status === "ok") {
-        setHistoryEntries(result.data);
-      }
-    } catch (error) {
-      console.error("Failed to load history entries:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadHistoryEntries = useCallback(
+    () =>
+      commands
+        .getHistoryEntries()
+        .then((result) => {
+          if (result.status === "ok") {
+            setHistoryEntries(result.data);
+            setUnavailable(false);
+          } else {
+            console.error("Failed to load history entries:", result.error);
+            setUnavailable(true);
+          }
+        })
+        .catch((error) => {
+          console.error("Failed to load history entries:", error);
+          setUnavailable(true);
+        })
+        .finally(() => setLoading(false)),
+    [],
+  );
 
   useEffect(() => {
     loadHistoryEntries();
@@ -56,7 +46,6 @@ export const HistorySettings: React.FC = () => {
     // Listen for history update events
     const setupListener = async () => {
       const unlisten = await listen("history-updated", () => {
-        console.log("History updated, reloading entries...");
         loadHistoryEntries();
       });
 
@@ -64,7 +53,7 @@ export const HistorySettings: React.FC = () => {
       return unlisten;
     };
 
-    let unlistenPromise = setupListener();
+    const unlistenPromise = setupListener();
 
     return () => {
       unlistenPromise.then((unlisten) => {
@@ -84,11 +73,13 @@ export const HistorySettings: React.FC = () => {
     }
   };
 
-  const copyToClipboard = async (text: string) => {
+  const copyToClipboard = async (text: string): Promise<boolean> => {
     try {
       await navigator.clipboard.writeText(text);
+      return true;
     } catch (error) {
       console.error("Failed to copy to clipboard:", error);
+      return false;
     }
   };
 
@@ -132,83 +123,51 @@ export const HistorySettings: React.FC = () => {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="max-w-3xl w-full mx-auto space-y-6">
-        <div className="space-y-2">
-          <div className="px-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-xs font-medium text-mid-gray uppercase tracking-wide">
-                {t("settings.history.title")}
-              </h2>
-            </div>
-            <OpenHistoryButton
-              onClick={openHistoryFolder}
-              label={t("settings.history.openFolder")}
-            />
-          </div>
-          <div className="bg-background border border-mid-gray/20 rounded-lg overflow-visible">
-            <div className="px-4 py-3 text-center text-text/60">
-              {t("settings.history.loading")}
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (historyEntries.length === 0) {
-    return (
-      <div className="max-w-3xl w-full mx-auto space-y-6">
-        <div className="space-y-2">
-          <div className="px-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-xs font-medium text-mid-gray uppercase tracking-wide">
-                {t("settings.history.title")}
-              </h2>
-            </div>
-            <OpenHistoryButton
-              onClick={openHistoryFolder}
-              label={t("settings.history.openFolder")}
-            />
-          </div>
-          <div className="bg-background border border-mid-gray/20 rounded-lg overflow-visible">
-            <div className="px-4 py-3 text-center text-text/60">
-              {t("settings.history.empty")}
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const isEmpty = loading || historyEntries.length === 0;
 
   return (
     <div className="max-w-3xl w-full mx-auto space-y-6">
       <div className="space-y-2">
         <div className="px-4 flex items-center justify-between">
-          <div>
-            <h2 className="text-xs font-medium text-mid-gray uppercase tracking-wide">
-              {t("settings.history.title")}
-            </h2>
-          </div>
-          <OpenHistoryButton
-            onClick={openHistoryFolder}
-            label={t("settings.history.openFolder")}
-          />
+          <h2 className="text-xs font-medium text-mid-gray uppercase tracking-wide">
+            {t("settings.history.title")}
+          </h2>
+          {!unavailable && (
+            <Button
+              onClick={openHistoryFolder}
+              variant="secondary"
+              size="sm"
+              className="flex items-center gap-2"
+              title={t("settings.history.openFolder")}
+            >
+              <FolderOpen className="w-4 h-4" />
+              <span>{t("settings.history.openFolder")}</span>
+            </Button>
+          )}
         </div>
         <div className="bg-background border border-mid-gray/20 rounded-lg overflow-visible">
-          <div className="divide-y divide-mid-gray/20">
-            {historyEntries.map((entry) => (
-              <HistoryEntryComponent
-                key={entry.id}
-                entry={entry}
-                onToggleSaved={() => toggleSaved(entry.id)}
-                onCopyText={() => copyToClipboard(entry.text)}
-                getAudioUrl={getAudioUrl}
-                deleteAudio={deleteAudioEntry}
-              />
-            ))}
-          </div>
+          {isEmpty ? (
+            <div className="px-4 py-3 text-center text-text/60">
+              {loading
+                ? t("settings.history.loading")
+                : unavailable
+                  ? t("settings.history.unavailable")
+                  : t("settings.history.empty")}
+            </div>
+          ) : (
+            <div className="divide-y divide-mid-gray/20">
+              {historyEntries.map((entry) => (
+                <HistoryEntryComponent
+                  key={entry.id}
+                  entry={entry}
+                  onToggleSaved={() => toggleSaved(entry.id)}
+                  onCopyText={() => copyToClipboard(entry.text)}
+                  getAudioUrl={getAudioUrl}
+                  deleteAudio={deleteAudioEntry}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -218,7 +177,7 @@ export const HistorySettings: React.FC = () => {
 interface HistoryEntryProps {
   entry: HistoryEntry;
   onToggleSaved: () => void;
-  onCopyText: () => void;
+  onCopyText: () => Promise<boolean>;
   getAudioUrl: (fileName: string) => Promise<string | null>;
   deleteAudio: (id: number) => Promise<void>;
 }
@@ -238,8 +197,8 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
     [getAudioUrl, entry.file_name],
   );
 
-  const handleCopyText = () => {
-    onCopyText();
+  const handleCopyText = async () => {
+    if (!(await onCopyText())) return;
     setShowCopied(true);
     setTimeout(() => setShowCopied(false), 2000);
   };
@@ -249,7 +208,7 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
       await deleteAudio(entry.id);
     } catch (error) {
       console.error("Failed to delete entry:", error);
-      alert("Failed to delete entry. Please try again.");
+      toast.error(t("settings.history.deleteFailed"));
     }
   };
 

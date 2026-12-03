@@ -17,9 +17,29 @@ Parrot aims to be the most forkable text-to-speech app. The goal is to create bo
 
 Before you begin, ensure you have the following installed:
 
-- [Rust](https://rustup.rs/) (latest stable)
-- [Bun](https://bun.sh/) package manager
-- Platform-specific build tools (see [BUILD.md](BUILD.md))
+- [Rust](https://rustup.rs/) via rustup. The repo's `rust-toolchain.toml` pins the version, and rustup installs it on the first `cargo` command.
+- [Bun](https://bun.sh/), at the version in `package.json`'s `packageManager` field
+- The [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform
+
+On Linux, also install:
+
+```bash
+# Ubuntu/Debian
+sudo apt update
+sudo apt install build-essential libasound2-dev pkg-config libssl-dev \
+  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+  librsvg2-dev libgtk-layer-shell0 libgtk-layer-shell-dev patchelf
+
+# Fedora/RHEL
+sudo dnf groupinstall "Development Tools"
+sudo dnf install alsa-lib-devel pkgconf openssl-devel \
+  gtk3-devel webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel \
+  gtk-layer-shell gtk-layer-shell-devel
+
+# Arch Linux
+sudo pacman -S base-devel alsa-lib pkgconf openssl \
+  gtk3 webkit2gtk-4.1 libappindicator-gtk3 librsvg gtk-layer-shell
+```
 
 ### Setting Up Your Development Environment
 
@@ -47,13 +67,9 @@ Before you begin, ensure you have the following installed:
 5. **Run in development mode**:
    ```bash
    bun run tauri dev
-   # On macOS if you encounter cmake errors:
-   CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri dev
    ```
 
-No model download is required for development. On first launch, Parrot prompts you to download the TTS model (~115 MB) in the app.
-
-For detailed platform-specific setup instructions, see [BUILD.md](BUILD.md).
+No model download is required for development. On first launch, Parrot prompts you to download the TTS model (~200 MB) in the app.
 
 ### Understanding the Codebase
 
@@ -73,11 +89,9 @@ Parrot follows a clean architecture pattern:
 **Frontend (React/TypeScript - `src/`):**
 
 - `App.tsx` - Main application component
-- `components/settings/` - Settings UI (35+ components)
+- `components/settings/` - Settings UI
 - `stores/settingsStore.ts` - Zustand state management
 - `bindings.ts` - Tauri command type bindings
-
-For more details, see the Architecture section in [README.md](README.md).
 
 ## 🐛 Reporting Bugs
 
@@ -85,7 +99,7 @@ For more details, see the Architecture section in [README.md](README.md).
 
 1. **Search existing issues** at [github.com/rishiskhare/parrot/issues](https://github.com/rishiskhare/parrot/issues)
 2. **Try the latest release** to see if the issue has been fixed
-3. **Enable debug mode** (`Cmd/Ctrl+Shift+D`) to gather diagnostic information
+3. **Set Log Level to Debug** in Settings → Advanced, reproduce the issue, and find the log file under Log Directory in Settings → About
 
 ### Submitting a Bug Report
 
@@ -105,7 +119,7 @@ When creating a bug report, please include:
 - Expected behavior
 - Actual behavior
 - Screenshots or logs if applicable
-- Information from debug mode if relevant
+- Relevant lines from the log file
 
 Use the [Bug Report template](.github/ISSUE_TEMPLATE/bug_report.md) when creating an issue.
 
@@ -166,7 +180,7 @@ Community feedback is essential to keeping Parrot the best it can be for everyon
    - Test on your target platform(s)
    - Verify existing functionality still works
    - Test edge cases and error conditions
-   - Use debug mode to verify TTS and overlay behavior
+   - Check the log file to verify TTS and overlay behavior
 
 4. **Commit your changes**:
 
@@ -211,16 +225,6 @@ Community feedback is essential to keeping Parrot the best it can be for everyon
 
    **Remember:** PRs that fix a reported issue or build on an existing feature request are prioritized. Link the issue in your PR. It is not required, but it helps the PR get merged faster.
 
-### AI Assistance Disclosure
-
-**AI-assisted PRs are welcome!** Use whatever tools help you contribute, just be upfront about it.
-
-In your PR description, please include:
-
-- Whether AI was used (yes/no)
-- Which tools were used (e.g., "Claude Code", "GitHub Copilot", "ChatGPT")
-- How extensively it was used (e.g., "generated boilerplate", "helped debug", "wrote most of the code")
-
 ### Code Style Guidelines
 
 **Rust:**
@@ -251,7 +255,7 @@ In your PR description, please include:
 **Manual Testing:**
 
 - Run the app in development mode: `bun run tauri dev`
-- Test your changes with debug mode enabled
+- Set Log Level to Debug and check the log file
 - Verify on multiple platforms if possible
 - Test with different output audio devices
 - Try various text inputs and voices
@@ -264,11 +268,31 @@ bun run tauri build
 
 Test the production build to ensure it works as expected.
 
+**Linting and Formatting:**
+
+```bash
+bun run lint          # ESLint
+bun run lint:fix      # ESLint with auto-fix
+bun run typecheck     # TypeScript
+bun run format        # Prettier + cargo fmt
+bun run format:check  # Check formatting without changes
+cd src-tauri && cargo clippy --all-targets -- -D warnings
+cd src-tauri && cargo test
+```
+
+**Git hooks:** `bun install` sets up a pre-commit hook (Lefthook) that checks formatting and lint on the files you're committing. If it fails, run `bun run format` or fix the lint errors, then commit again. To skip it for one commit, use `git commit --no-verify`; CI still runs every check.
+
+Run these before submitting a pull request. CI runs them too, along with the Playwright tests and `cargo deny check` for dependency advisories and licenses.
+
+**Updating Tauri:**
+
+Tauri's npm packages (`@tauri-apps/*`) and Rust crates (`tauri`, `tauri-plugin-*`) must stay on the same major.minor version, or `tauri build` fails. Update both sides in one change and run `bun run check:tauri-versions`.
+
 ## 📝 Documentation Contributions
 
 Documentation improvements are highly valued! You can contribute by:
 
-- Improving README.md, BUILD.md, or this CONTRIBUTING.md
+- Improving README.md or this CONTRIBUTING.md
 - Adding code comments and doc comments
 - Creating tutorials or guides
 - Improving error messages
@@ -304,13 +328,11 @@ By contributing to Parrot, you agree that your contributions will be licensed un
 
 ## Adding a TTS model family
 
-Each kind of model (e.g. Kokoro) lives in `src-tauri/src/model_families/`. To add one:
+Each kind of model lives in its own folder in `src-tauri/src/model_families/`; `kokoro/` is the example. To add one:
 
-1. Implement the engine in `src-tauri/crates/tts-rs/src/engines/` (load + synthesize to `SynthesisResult`).
+1. Add `src-tauri/src/model_families/<family>/` with an engine that implements `SpeechEngine` (list voices, synthesize text to a `SynthesisResult`) and a `ModelFamily` whose `load` returns it.
 2. Add a variant to `EngineType` in `src-tauri/src/managers/model.rs`.
-3. Add `src-tauri/src/model_families/<family>.rs` implementing `ModelFamily`:
-   - `detect` returns the models it can run from a Hugging Face repo's file list (empty if none),
-   - `load` returns a `Box<dyn SpeechEngine>`.
-4. List it in `FAMILIES` in `src-tauri/src/model_families/mod.rs`.
+3. List the family in `FAMILIES` in `src-tauri/src/model_families/mod.rs`.
+4. Add a function like `kokoro_model()` that returns its catalog entry (files, download URLs, SHA-256), and insert it into `available_models` in `ModelManager::new` (`src-tauri/src/managers/model.rs`).
 
-Downloads, playback, history and the Models page then work for the new family without further changes. The `add_huggingface_model` command can import a repo for any listed family; the Models page has no input for it yet.
+Downloads, playback, history and the Models page then work for the new family without further changes.

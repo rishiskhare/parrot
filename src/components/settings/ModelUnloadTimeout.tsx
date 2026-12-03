@@ -1,21 +1,13 @@
-import React, { useMemo } from "react";
+import React from "react";
 import { useTranslation } from "react-i18next";
 import { useSettings } from "../../hooks/useSettings";
 import { type ModelUnloadTimeout } from "@/bindings";
 import { Dropdown } from "../ui/Dropdown";
 import { SettingContainer } from "../ui/SettingContainer";
 
-interface ModelUnloadTimeoutProps {
-  descriptionMode?: "tooltip" | "inline";
-  grouped?: boolean;
-}
-
-export const ModelUnloadTimeoutSetting: React.FC<ModelUnloadTimeoutProps> = ({
-  descriptionMode = "inline",
-  grouped = false,
-}) => {
+export const ModelUnloadTimeoutSetting: React.FC = () => {
   const { t } = useTranslation();
-  const { settings, getSetting, updateSetting, isUpdating } = useSettings();
+  const { getSetting, updateSetting, isUpdating } = useSettings();
 
   const timeoutOptions = [
     {
@@ -48,26 +40,25 @@ export const ModelUnloadTimeoutSetting: React.FC<ModelUnloadTimeoutProps> = ({
     },
   ];
 
-  const debugTimeoutOptions = [
-    ...timeoutOptions,
-    {
-      value: "sec_5" as ModelUnloadTimeout,
-      label: t("settings.advanced.modelUnload.options.sec5"),
-    },
-  ];
-
   const currentValue = getSetting("model_unload_timeout") ?? "never";
 
-  const options = useMemo(() => {
-    return settings?.debug_mode === true ? debugTimeoutOptions : timeoutOptions;
-  }, [settings]);
+  // The 5-second option is listed only when it's already selected, so a
+  // stored value still shows correctly.
+  const options =
+    currentValue === "sec_5"
+      ? [
+          ...timeoutOptions,
+          {
+            value: "sec_5" as ModelUnloadTimeout,
+            label: t("settings.advanced.modelUnload.options.sec5"),
+          },
+        ]
+      : timeoutOptions;
 
   return (
     <SettingContainer
       title={t("settings.advanced.modelUnload.title")}
       description={t("settings.advanced.modelUnload.description")}
-      descriptionMode={descriptionMode}
-      grouped={grouped}
     >
       <Dropdown
         options={options}

@@ -1,29 +1,26 @@
 import { useEffect, useState, useRef } from "react";
 import { Toaster, toast } from "sonner";
-import { useTranslation } from "react-i18next";
 import { platform } from "@tauri-apps/plugin-os";
 import { listen } from "@tauri-apps/api/event";
+import { useTranslation } from "react-i18next";
 import { checkAccessibilityPermission } from "tauri-plugin-macos-permissions-api";
 import "./App.css";
-import AccessibilityPermissions from "./components/AccessibilityPermissions";
 import Footer from "./components/footer";
 import Onboarding, { AccessibilityOnboarding } from "./components/onboarding";
 import { Sidebar, SidebarSection, SECTIONS_CONFIG } from "./components/Sidebar";
 import { useSettings } from "./hooks/useSettings";
 import { useSettingsStore } from "./stores/settingsStore";
 import { commands } from "@/bindings";
-import { getLanguageDirection, initializeRTL } from "@/lib/utils/rtl";
 
 type OnboardingStep = "accessibility" | "model" | "done";
 
 const renderSettingsContent = (section: SidebarSection) => {
-  const ActiveComponent =
-    SECTIONS_CONFIG[section]?.component || SECTIONS_CONFIG.general.component;
+  const ActiveComponent = SECTIONS_CONFIG[section].component;
   return <ActiveComponent />;
 };
 
 function App() {
-  const { i18n } = useTranslation();
+  const { t } = useTranslation();
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep | null>(
     null,
   );
@@ -32,18 +29,49 @@ function App() {
   const [isReturningUser, setIsReturningUser] = useState(false);
   const [currentSection, setCurrentSection] =
     useState<SidebarSection>("general");
-  const { settings, updateSetting } = useSettings();
-  const direction = getLanguageDirection(i18n.language);
-  const refreshAudioDevices = useSettingsStore(
-    (state) => state.refreshAudioDevices,
-  );
+  // Loads settings into the store on startup.
+  useSettings();
   const refreshOutputDevices = useSettingsStore(
     (state) => state.refreshOutputDevices,
   );
   const hasCompletedPostOnboardingInit = useRef(false);
 
   useEffect(() => {
-    checkOnboardingStatus();
+    const checkOnboardingStatus = async () => {
+      try {
+        // Check if they have any models available
+        const result = await commands.hasAnyModelsAvailable();
+        const hasModels = result.status === "ok" && result.data;
+
+        if (hasModels) {
+          // Returning user - but check if they need to grant permissions on macOS
+          setIsReturningUser(true);
+          if (platform() === "macos") {
+            try {
+              const hasAccessibility = await checkAccessibilityPermission();
+              if (!hasAccessibility) {
+                // Missing permissions - show accessibility onboarding
+                setOnboardingStep("accessibility");
+                return;
+              }
+            } catch (e) {
+              console.warn("Failed to check permissions:", e);
+              // If we can't check, proceed to main app and let them fix it there
+            }
+          }
+          setOnboardingStep("done");
+        } else {
+          // New user - start full onboarding
+          setIsReturningUser(false);
+          setOnboardingStep("accessibility");
+        }
+      } catch (error) {
+        console.error("Failed to check onboarding status:", error);
+        setOnboardingStep("accessibility");
+      }
+    };
+
+    void checkOnboardingStatus();
   }, []);
 
   useEffect(() => {
@@ -52,11 +80,11 @@ function App() {
         const message =
           typeof event.payload === "string"
             ? event.payload
-            : "Text-to-speech failed.";
+            : t("toasts.ttsFailed");
         toast.error(message);
       }),
       listen("tts-no-selection", () => {
-        toast.error("Select text first, then press the shortcut.");
+        toast.error(t("toasts.noSelection"));
       }),
     ]);
 
@@ -65,14 +93,9 @@ function App() {
         unsubscribers.forEach((unsubscribe) => unsubscribe());
       });
     };
-  }, []);
+  }, [t]);
 
-  // Initialize RTL direction when language changes
-  useEffect(() => {
-    initializeRTL(i18n.language);
-  }, [i18n.language]);
-
-  // Initialize Enigo, shortcuts, and refresh audio devices when main app loads
+  // Initialize input, shortcuts and output devices once onboarding is done
   useEffect(() => {
     if (onboardingStep === "done" && !hasCompletedPostOnboardingInit.current) {
       hasCompletedPostOnboardingInit.current = true;
@@ -82,74 +105,13 @@ function App() {
       ]).catch((e) => {
         console.warn("Failed to initialize:", e);
       });
-      refreshAudioDevices();
       refreshOutputDevices();
-      // Proactively load the TTS model in the background so it's ready
-      // before the user's first TTS request (avoids ~10s on-demand load delay).
+      // Load the TTS model in the background so the first request doesn't wait for it.
       commands.preloadTtsModel().catch((e) => {
         console.warn("TTS model preload failed:", e);
       });
     }
-  }, [onboardingStep, refreshAudioDevices, refreshOutputDevices]);
-
-  // Handle keyboard shortcuts for debug mode toggle
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      // Check for Ctrl+Shift+D (Windows/Linux) or Cmd+Shift+D (macOS)
-      const isDebugShortcut =
-        event.shiftKey &&
-        event.key.toLowerCase() === "d" &&
-        (event.ctrlKey || event.metaKey);
-
-      if (isDebugShortcut) {
-        event.preventDefault();
-        const currentDebugMode = settings?.debug_mode ?? false;
-        updateSetting("debug_mode", !currentDebugMode);
-      }
-    };
-
-    // Add event listener when component mounts
-    document.addEventListener("keydown", handleKeyDown);
-
-    // Cleanup event listener when component unmounts
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [settings?.debug_mode, updateSetting]);
-
-  const checkOnboardingStatus = async () => {
-    try {
-      // Check if they have any models available
-      const result = await commands.hasAnyModelsAvailable();
-      const hasModels = result.status === "ok" && result.data;
-
-      if (hasModels) {
-        // Returning user - but check if they need to grant permissions on macOS
-        setIsReturningUser(true);
-        if (platform() === "macos") {
-          try {
-            const hasAccessibility = await checkAccessibilityPermission();
-            if (!hasAccessibility) {
-              // Missing permissions - show accessibility onboarding
-              setOnboardingStep("accessibility");
-              return;
-            }
-          } catch (e) {
-            console.warn("Failed to check permissions:", e);
-            // If we can't check, proceed to main app and let them fix it there
-          }
-        }
-        setOnboardingStep("done");
-      } else {
-        // New user - start full onboarding
-        setIsReturningUser(false);
-        setOnboardingStep("accessibility");
-      }
-    } catch (error) {
-      console.error("Failed to check onboarding status:", error);
-      setOnboardingStep("accessibility");
-    }
-  };
+  }, [onboardingStep, refreshOutputDevices]);
 
   const handleAccessibilityComplete = () => {
     // Returning users already have models, skip to main app
@@ -176,10 +138,7 @@ function App() {
   }
 
   return (
-    <div
-      dir={direction}
-      className="h-screen flex flex-col select-none cursor-default"
-    >
+    <div className="h-screen flex flex-col select-none cursor-default">
       <Toaster
         theme="system"
         toastOptions={{
@@ -202,7 +161,6 @@ function App() {
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="flex-1 overflow-y-auto">
             <div className="flex flex-col items-center p-4 gap-4">
-              <AccessibilityPermissions />
               {renderSettingsContent(currentSection)}
             </div>
           </div>

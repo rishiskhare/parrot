@@ -13,15 +13,7 @@ const LOG_LEVEL_OPTIONS: DropdownOption[] = [
   { value: "trace", label: "Trace" },
 ];
 
-interface LogLevelSelectorProps {
-  descriptionMode?: "tooltip" | "inline";
-  grouped?: boolean;
-}
-
-export const LogLevelSelector: React.FC<LogLevelSelectorProps> = ({
-  descriptionMode = "tooltip",
-  grouped = false,
-}) => {
+export const LogLevelSelector: React.FC = () => {
   const { t } = useTranslation();
   const { settings, updateSetting, isUpdating } = useSettings();
   const currentLevel = settings?.log_level ?? "debug";
@@ -40,9 +32,6 @@ export const LogLevelSelector: React.FC<LogLevelSelectorProps> = ({
     <SettingContainer
       title={t("settings.debug.logLevel.title")}
       description={t("settings.debug.logLevel.description")}
-      descriptionMode={descriptionMode}
-      grouped={grouped}
-      layout="horizontal"
     >
       <Dropdown
         options={LOG_LEVEL_OPTIONS}

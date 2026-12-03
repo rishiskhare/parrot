@@ -1,19 +1,6 @@
 import React from "react";
 import { ProgressBar, ProgressData } from "../shared";
-
-interface DownloadProgress {
-  model_id: string;
-  downloaded: number;
-  total: number;
-  percentage: number;
-}
-
-interface DownloadStats {
-  startTime: number;
-  lastUpdate: number;
-  totalDownloaded: number;
-  speed: number;
-}
+import type { DownloadProgress, DownloadStats } from "../../stores/modelStore";
 
 interface DownloadProgressDisplayProps {
   downloadProgress: Record<string, DownloadProgress>;

@@ -3,50 +3,92 @@ name: Update Homebrew Cask
 on:
   release:
     types: [published]
+  # Re-run for an existing release, e.g. if a run failed.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v26.11.1"
+        required: true
+        type: string
+
+# Pushes to the tap with a deploy key; GITHUB_TOKEN only needs to read.
+permissions:
+  contents: read
 
 jobs:
   update-cask:
-    runs-on: ubuntu-latest
+    # Homebrew users get stable releases only.
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    # Queue runs instead of racing to push to the tap.
+    concurrency:
+      group: homebrew-cask
+      cancel-in-progress: false
     steps:
-      - name: Download release DMG and compute SHA256
-        id: sha
+      - name: Wait for the DMG and compute its SHA-256
+        id: dmg
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
-          VERSION="${{ github.event.release.tag_name }}"
-          VERSION="${VERSION#v}"
-
-          ARM_URL="https://github.com/${{ github.repository }}/releases/download/${{ github.event.release.tag_name }}/Parrot_${VERSION}_aarch64.dmg"
-
-          # Retry up to 10 times with 60s delay — assets may still be uploading
-          for i in $(seq 1 10); do
-            if curl -fsSL "$ARM_URL" -o arm.dmg; then
-              break
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Not a release tag: $TAG"
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          URL="https://github.com/${REPO}/releases/download/${TAG}/Parrot_${VERSION}_aarch64.dmg"
+          # A release can be published while its macOS build is still uploading.
+          for attempt in $(seq 60); do
+            if curl -fsSL "$URL" -o parrot.dmg; then
+              echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+              echo "sha256=$(sha256sum parrot.dmg | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
-            if [ "$i" -eq 10 ]; then
-              echo "Failed to download DMG after 10 attempts"
-              exit 1
-            fi
-            echo "Attempt $i failed, retrying in 60s..."
+            echo "Attempt $attempt: DMG not available yet, retrying in 60s"
             sleep 60
           done
+          echo "::error::Parrot_${VERSION}_aarch64.dmg never appeared on ${TAG}"
+          exit 1
 
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "arm_sha256=$(shasum -a 256 arm.dmg | awk '{print $1}')" >> $GITHUB_OUTPUT
-
-      - name: Update Homebrew tap
+      - name: Check the deploy key is configured
         env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
-          VERSION="${{ steps.sha.outputs.version }}"
-          ARM_SHA="${{ steps.sha.outputs.arm_sha256 }}"
+          if [ -z "$KEY" ]; then
+            echo "::error::Set the HOMEBREW_TAP_DEPLOY_KEY secret (see the deploy key setup)"
+            exit 1
+          fi
 
-          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/rishiskhare/homebrew-parrot.git" tap
-          cd tap
+      - name: Check out the tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rishiskhare/homebrew-parrot
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
 
+      - name: Update and push the cask
+        working-directory: tap
+        env:
+          VERSION: ${{ steps.dmg.outputs.version }}
+          SHA256: ${{ steps.dmg.outputs.sha256 }}
+        run: |
+          current="$(sed -n 's/^ *version "\(.*\)"/\1/p' Casks/parrot.rb)"
+          # Never move the cask to an older release.
+          if [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
+            echo "Cask is at $current, newer than $VERSION; leaving it"
+            exit 0
+          fi
+          if [ "$current" = "$VERSION" ]; then
+            echo "Cask already at $VERSION"
+            exit 0
+          fi
           sed -i "s/version \".*\"/version \"${VERSION}\"/" Casks/parrot.rb
-          sed -i "s/sha256 \".*\"/sha256 \"${ARM_SHA}\"/" Casks/parrot.rb
-
+          sed -i "s/sha256 \".*\"/sha256 \"${SHA256}\"/" Casks/parrot.rb
+          # Fail rather than push a half-updated cask if its layout changed.
+          grep -q "version \"${VERSION}\"" Casks/parrot.rb
+          grep -q "sha256 \"${SHA256}\"" Casks/parrot.rb
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add Casks/parrot.rb
-          git commit -m "chore: update parrot cask to ${VERSION}"
+          git commit -am "chore: update parrot cask to ${VERSION}"
           git push

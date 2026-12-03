@@ -1,7 +1,9 @@
 use log::{debug, warn};
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 use specta::Type;
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
@@ -86,7 +88,8 @@ pub struct ShortcutBinding {
 #[serde(rename_all = "lowercase")]
 pub enum OverlayPosition {
     None,
-    Top,
+    // Parrot 26.11.1 and earlier could also place the overlay at the top.
+    #[serde(alias = "top")]
     Bottom,
 }
 
@@ -117,27 +120,13 @@ pub enum ModelUnloadTimeout {
 pub enum HistoryRetentionPeriod {
     Never,
     PreserveLimit,
+    // Explicit names: serde writes "days3", which specta would emit as "days_3".
+    #[serde(rename = "days3")]
     Days3,
+    #[serde(rename = "weeks2")]
     Weeks2,
+    #[serde(rename = "months3")]
     Months3,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum KeyboardImplementation {
-    Tauri,
-    HandyKeys,
-}
-
-impl Default for KeyboardImplementation {
-    fn default() -> Self {
-        // Default to HandyKeys on macOS and Windows. Linux uses Tauri by default
-        // (HandyKeys is disabled on Linux due to Wayland instability).
-        #[cfg(target_os = "linux")]
-        return KeyboardImplementation::Tauri;
-        #[cfg(not(target_os = "linux"))]
-        return KeyboardImplementation::HandyKeys;
-    }
 }
 
 impl ModelUnloadTimeout {
@@ -173,41 +162,10 @@ impl ModelUnloadTimeout {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum SoundTheme {
-    Marimba,
-    Pop,
-    Custom,
-}
-
-impl SoundTheme {
-    fn as_str(&self) -> &'static str {
-        match self {
-            SoundTheme::Marimba => "marimba",
-            SoundTheme::Pop => "pop",
-            SoundTheme::Custom => "custom",
-        }
-    }
-
-    pub fn start_path(self) -> String {
-        format!("resources/{}_start.wav", self.as_str())
-    }
-
-    pub fn stop_path(self) -> String {
-        format!("resources/{}_stop.wav", self.as_str())
-    }
-}
-
 /* still handy for composing the initial JSON in the store ------------- */
 #[derive(Serialize, Deserialize, Debug, Clone, Type)]
 pub struct AppSettings {
     pub bindings: HashMap<String, ShortcutBinding>,
-    pub audio_feedback: bool,
-    #[serde(default = "default_audio_feedback_volume")]
-    pub audio_feedback_volume: f32,
-    #[serde(default = "default_sound_theme")]
-    pub sound_theme: SoundTheme,
     #[serde(default = "default_start_hidden")]
     pub start_hidden: bool,
     #[serde(default = "default_autostart_enabled")]
@@ -222,12 +180,8 @@ pub struct AppSettings {
     pub selected_language: String,
     #[serde(default)]
     pub selected_kokoro_voice: Option<String>,
-    #[serde(default = "default_show_close_button")]
-    pub show_close_button: bool,
     #[serde(default = "default_overlay_position")]
     pub overlay_position: OverlayPosition,
-    #[serde(default = "default_debug_mode")]
-    pub debug_mode: bool,
     #[serde(default = "default_log_level")]
     pub log_level: LogLevel,
     #[serde(default)]
@@ -236,16 +190,10 @@ pub struct AppSettings {
     pub history_limit: usize,
     #[serde(default = "default_history_retention_period")]
     pub history_retention_period: HistoryRetentionPeriod,
-    #[serde(default = "default_app_language")]
-    pub app_language: String,
-    #[serde(default)]
-    pub keyboard_implementation: KeyboardImplementation,
     #[serde(default = "default_show_tray_icon")]
     pub show_tray_icon: bool,
     #[serde(default = "default_tts_speed")]
     pub tts_speed: f32,
-    #[serde(default = "default_tts_shorten_first_chunk")]
-    pub tts_shorten_first_chunk: bool,
 }
 
 fn default_model() -> String {
@@ -275,14 +223,6 @@ fn default_overlay_position() -> OverlayPosition {
     return OverlayPosition::Bottom;
 }
 
-fn default_show_close_button() -> bool {
-    true
-}
-
-fn default_debug_mode() -> bool {
-    false
-}
-
 fn default_log_level() -> LogLevel {
     LogLevel::Debug
 }
@@ -295,20 +235,6 @@ fn default_history_retention_period() -> HistoryRetentionPeriod {
     HistoryRetentionPeriod::PreserveLimit
 }
 
-fn default_audio_feedback_volume() -> f32 {
-    1.0
-}
-
-fn default_sound_theme() -> SoundTheme {
-    SoundTheme::Marimba
-}
-
-fn default_app_language() -> String {
-    tauri_plugin_os::locale()
-        .map(|l| l.replace('_', "-"))
-        .unwrap_or_else(|| "en".to_string())
-}
-
 fn default_show_tray_icon() -> bool {
     true
 }
@@ -317,11 +243,12 @@ fn default_tts_speed() -> f32 {
     1.0
 }
 
-fn default_tts_shorten_first_chunk() -> bool {
-    true
-}
-
 pub const SETTINGS_STORE_PATH: &str = "settings_store.json";
+
+/// Shortcut binding IDs. They're keys in the saved settings file, so renaming
+/// one would drop the shortcut a user has set.
+pub const SPEAK_BINDING: &str = "speak";
+pub const PLAY_PAUSE_BINDING: &str = "play_pause";
 
 pub fn get_default_settings() -> AppSettings {
     #[cfg(target_os = "windows")]
@@ -335,9 +262,9 @@ pub fn get_default_settings() -> AppSettings {
 
     let mut bindings = HashMap::new();
     bindings.insert(
-        "speak".to_string(),
+        SPEAK_BINDING.to_string(),
         ShortcutBinding {
-            id: "speak".to_string(),
+            id: SPEAK_BINDING.to_string(),
             name: "Read Aloud Shortcut".to_string(),
             description: "Read the selected text aloud. Press again to stop.".to_string(),
             default_binding: default_shortcut.to_string(),
@@ -350,9 +277,9 @@ pub fn get_default_settings() -> AppSettings {
     let default_play_pause_binding = "alt+p";
 
     bindings.insert(
-        "play_pause".to_string(),
+        PLAY_PAUSE_BINDING.to_string(),
         ShortcutBinding {
-            id: "play_pause".to_string(),
+            id: PLAY_PAUSE_BINDING.to_string(),
             name: "Play/Pause Shortcut".to_string(),
             description: "Pause or resume speech playback.".to_string(),
             default_binding: default_play_pause_binding.to_string(),
@@ -362,9 +289,6 @@ pub fn get_default_settings() -> AppSettings {
 
     AppSettings {
         bindings,
-        audio_feedback: false,
-        audio_feedback_volume: default_audio_feedback_volume(),
-        sound_theme: default_sound_theme(),
         start_hidden: default_start_hidden(),
         autostart_enabled: default_autostart_enabled(),
         update_checks_enabled: default_update_checks_enabled(),
@@ -373,66 +297,126 @@ pub fn get_default_settings() -> AppSettings {
         selected_language: "auto".to_string(),
         selected_kokoro_voice: None,
         overlay_position: default_overlay_position(),
-        debug_mode: false,
         log_level: default_log_level(),
         model_unload_timeout: ModelUnloadTimeout::Never,
         history_limit: default_history_limit(),
         history_retention_period: default_history_retention_period(),
-        app_language: default_app_language(),
-        keyboard_implementation: KeyboardImplementation::default(),
         show_tray_icon: default_show_tray_icon(),
         tts_speed: default_tts_speed(),
-        tts_shorten_first_chunk: default_tts_shorten_first_chunk(),
-        show_close_button: default_show_close_button(),
+    }
+}
+
+/// Parses stored settings. If the whole object doesn't parse, keeps every
+/// field that does and uses the default for each field that doesn't.
+/// Returns the settings and whether any field was reset.
+fn parse_settings(stored: &Value) -> (AppSettings, bool) {
+    if let Ok(settings) = AppSettings::deserialize(stored) {
+        return (settings, false);
+    }
+    let Some(stored) = stored.as_object() else {
+        warn!("Stored settings are not a JSON object, using defaults");
+        return (get_default_settings(), true);
+    };
+
+    let mut settings = get_default_settings();
+    let mut merged = to_object(&settings);
+    for (key, value) in stored {
+        let value = if key == "bindings" {
+            Value::Object(valid_bindings(value))
+        } else {
+            value.clone()
+        };
+        let mut candidate = merged.clone();
+        candidate.insert(key.clone(), value);
+        match AppSettings::deserialize(&Value::Object(candidate.clone())) {
+            Ok(parsed) => {
+                settings = parsed;
+                merged = candidate;
+            }
+            Err(e) => warn!("Resetting setting `{key}` to its default: {e}"),
+        }
+    }
+    (settings, true)
+}
+
+/// Returns the bindings that parse, so one bad entry doesn't reset the rest.
+fn valid_bindings(value: &Value) -> Map<String, Value> {
+    let Some(bindings) = value.as_object() else {
+        return Map::new();
+    };
+    let mut valid = Map::new();
+    for (id, binding) in bindings {
+        if ShortcutBinding::deserialize(binding).is_ok() {
+            valid.insert(id.clone(), binding.clone());
+        } else {
+            warn!("Ignoring invalid binding `{id}`");
+        }
+    }
+    valid
+}
+
+/// Adds default bindings that are missing from `settings`. Returns whether
+/// any were added.
+fn add_missing_bindings(settings: &mut AppSettings) -> bool {
+    let mut added = false;
+    for (id, binding) in get_default_settings().bindings {
+        if let Entry::Vacant(entry) = settings.bindings.entry(id) {
+            debug!("Adding missing binding: {}", entry.key());
+            entry.insert(binding);
+            added = true;
+        }
+    }
+    added
+}
+
+/// Merges `settings` into the stored object. Fields and bindings this version
+/// doesn't know are kept, so older versions can still read the file. Bindings
+/// that don't parse are dropped, because older versions reset all settings
+/// when one doesn't.
+fn merge_into_stored(stored: Option<Value>, settings: &AppSettings) -> Value {
+    let mut merged = match stored {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    };
+    let mut bindings = merged
+        .remove("bindings")
+        .map(|value| valid_bindings(&value))
+        .unwrap_or_default();
+    let mut fields = to_object(settings);
+    if let Some(Value::Object(current)) = fields.remove("bindings") {
+        bindings.extend(current);
+    }
+    fields.insert("bindings".to_string(), Value::Object(bindings));
+    merged.extend(fields);
+    // Parrot 26.11.1 and earlier reset all settings when this field is missing.
+    merged.entry("audio_feedback").or_insert(Value::Bool(false));
+    Value::Object(merged)
+}
+
+fn to_object(settings: &AppSettings) -> Map<String, Value> {
+    match serde_json::to_value(settings).expect("settings serialize to JSON") {
+        Value::Object(map) => map,
+        _ => unreachable!("AppSettings serializes to a JSON object"),
     }
 }
 
 pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
-    // Initialize store
     let store = app
         .store(SETTINGS_STORE_PATH)
         .expect("Failed to initialize store");
 
-    let settings = if let Some(settings_value) = store.get("settings") {
-        // Parse the entire settings object
-        match serde_json::from_value::<AppSettings>(settings_value) {
-            Ok(mut settings) => {
-                debug!("Found existing settings: {:?}", settings);
-                let default_settings = get_default_settings();
-                let mut updated = false;
-
-                // Merge default bindings into existing settings
-                for (key, value) in default_settings.bindings {
-                    if let std::collections::hash_map::Entry::Vacant(e) =
-                        settings.bindings.entry(key)
-                    {
-                        debug!("Adding missing binding: {}", e.key());
-                        e.insert(value);
-                        updated = true;
-                    }
-                }
-
-                if updated {
-                    debug!("Settings updated with new bindings");
-                    store.set("settings", serde_json::to_value(&settings).unwrap());
-                }
-
-                settings
-            }
-            Err(e) => {
-                warn!("Failed to parse settings: {}", e);
-                // Fall back to default settings if parsing fails
-                let default_settings = get_default_settings();
-                store.set("settings", serde_json::to_value(&default_settings).unwrap());
-                default_settings
-            }
-        }
-    } else {
-        let default_settings = get_default_settings();
-        store.set("settings", serde_json::to_value(&default_settings).unwrap());
-        default_settings
+    let Some(stored) = store.get("settings") else {
+        let defaults = get_default_settings();
+        store.set("settings", merge_into_stored(None, &defaults));
+        return defaults;
     };
 
+    let (mut settings, repaired) = parse_settings(&stored);
+    debug!("Found existing settings: {:?}", settings);
+    let added = add_missing_bindings(&mut settings);
+    if repaired || added {
+        store.set("settings", merge_into_stored(Some(stored), &settings));
+    }
     settings
 }
 
@@ -441,16 +425,9 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
         .store(SETTINGS_STORE_PATH)
         .expect("Failed to initialize store");
 
-    if let Some(settings_value) = store.get("settings") {
-        serde_json::from_value::<AppSettings>(settings_value).unwrap_or_else(|_| {
-            let default_settings = get_default_settings();
-            store.set("settings", serde_json::to_value(&default_settings).unwrap());
-            default_settings
-        })
-    } else {
-        let default_settings = get_default_settings();
-        store.set("settings", serde_json::to_value(&default_settings).unwrap());
-        default_settings
+    match store.get("settings") {
+        Some(stored) => parse_settings(&stored).0,
+        None => get_default_settings(),
     }
 }
 
@@ -459,21 +436,14 @@ pub fn write_settings(app: &AppHandle, settings: AppSettings) {
         .store(SETTINGS_STORE_PATH)
         .expect("Failed to initialize store");
 
-    store.set("settings", serde_json::to_value(&settings).unwrap());
+    let merged = merge_into_stored(store.get("settings"), &settings);
+    store.set("settings", merged);
 }
 
 pub fn get_bindings(app: &AppHandle) -> HashMap<String, ShortcutBinding> {
     let settings = get_settings(app);
 
     settings.bindings
-}
-
-pub fn get_stored_binding(app: &AppHandle, id: &str) -> ShortcutBinding {
-    let bindings = get_bindings(app);
-
-    let binding = bindings.get(id).unwrap().clone();
-
-    binding
 }
 
 pub fn get_history_limit(app: &AppHandle) -> usize {
@@ -546,17 +516,20 @@ mod tests {
         let defaults = get_default_settings();
         let minimal = serde_json::json!({
             "bindings": serde_json::to_value(&defaults.bindings).unwrap(),
-            "audio_feedback": false,
         });
         let parsed: AppSettings = serde_json::from_value(minimal).unwrap();
         assert_eq!(parsed.model_unload_timeout, ModelUnloadTimeout::Never);
         assert_eq!(parsed.selected_model, defaults.selected_model);
         assert_eq!(parsed.tts_speed, defaults.tts_speed);
-        assert_eq!(
-            parsed.tts_shorten_first_chunk,
-            defaults.tts_shorten_first_chunk
-        );
         assert_eq!(parsed.history_limit, defaults.history_limit);
+    }
+
+    #[test]
+    fn settings_with_removed_fields_still_load() {
+        let mut stored = serde_json::to_value(get_default_settings()).unwrap();
+        stored["tts_shorten_first_chunk"] = serde_json::json!(false);
+        let (_, repaired) = parse_settings(&stored);
+        assert!(!repaired);
     }
 
     #[test]
@@ -621,5 +594,113 @@ mod tests {
             ModelUnloadTimeout::Min5
         );
         assert!(ModelUnloadTimeout::from_setting_value("min3").is_err());
+    }
+
+    #[test]
+    fn history_retention_wire_names_match_typescript_bindings() {
+        let bindings = include_str!("../../src/bindings.ts");
+        assert!(bindings.contains(
+            r#"export type HistoryRetentionPeriod = "never" | "preserve_limit" | "days3" | "weeks2" | "months3""#
+        ));
+        for (period, wire) in [
+            (HistoryRetentionPeriod::Never, "never"),
+            (HistoryRetentionPeriod::PreserveLimit, "preserve_limit"),
+            (HistoryRetentionPeriod::Days3, "days3"),
+            (HistoryRetentionPeriod::Weeks2, "weeks2"),
+            (HistoryRetentionPeriod::Months3, "months3"),
+        ] {
+            assert_eq!(serde_json::to_value(period).unwrap(), wire);
+        }
+    }
+
+    fn stored_defaults() -> Value {
+        serde_json::to_value(get_default_settings()).unwrap()
+    }
+
+    #[test]
+    fn one_invalid_field_keeps_the_others() {
+        let mut stored = stored_defaults();
+        stored["tts_speed"] = serde_json::json!(1.5);
+        stored["overlay_position"] = serde_json::json!("sideways");
+        let (settings, repaired) = parse_settings(&stored);
+        assert!(repaired);
+        assert_eq!(settings.tts_speed, 1.5);
+        assert_eq!(settings.overlay_position, default_overlay_position());
+    }
+
+    #[test]
+    fn missing_bindings_keeps_the_others() {
+        let mut stored = stored_defaults();
+        stored.as_object_mut().unwrap().remove("bindings");
+        stored["tts_speed"] = serde_json::json!(1.5);
+        let (settings, repaired) = parse_settings(&stored);
+        assert!(repaired);
+        assert_eq!(settings.tts_speed, 1.5);
+        assert!(settings.bindings.contains_key("speak"));
+    }
+
+    #[test]
+    fn unknown_field_and_binding_survive_load_and_save() {
+        let mut stored = stored_defaults();
+        stored["removed_setting"] = serde_json::json!(42);
+        stored["bindings"]["removed_action"] = serde_json::json!({
+            "id": "removed_action",
+            "name": "Removed",
+            "description": "",
+            "default_binding": "alt+r",
+            "current_binding": "alt+r"
+        });
+        let (mut settings, _) = parse_settings(&stored);
+        settings.tts_speed = 1.5;
+        let saved = merge_into_stored(Some(stored), &settings);
+        assert_eq!(saved["removed_setting"], 42);
+        assert_eq!(saved["bindings"]["removed_action"]["id"], "removed_action");
+        assert_eq!(saved["tts_speed"], 1.5);
+        assert!(saved["bindings"].get("speak").is_some());
+    }
+
+    #[test]
+    fn repair_keeps_valid_values_and_drops_invalid_ones() {
+        let mut stored = stored_defaults();
+        stored["overlay_position"] = serde_json::json!("sideways");
+        stored["bindings"]["speak"]["current_binding"] = serde_json::json!("ctrl+shift+s");
+        stored["bindings"]["broken"] = serde_json::json!({ "id": "broken" });
+        let (settings, repaired) = parse_settings(&stored);
+        assert!(repaired);
+        assert_eq!(settings.bindings["speak"].current_binding, "ctrl+shift+s");
+        let saved = merge_into_stored(Some(stored), &settings);
+        assert!(saved["bindings"].get("broken").is_none());
+        assert!(!parse_settings(&saved).1);
+    }
+
+    #[test]
+    fn saved_file_has_fields_older_versions_require() {
+        let saved = merge_into_stored(None, &get_default_settings());
+        assert!(saved.get("bindings").is_some());
+        assert!(saved.get("audio_feedback").is_some());
+    }
+
+    #[test]
+    fn valid_file_is_not_rewritten() {
+        let (mut settings, repaired) = parse_settings(&stored_defaults());
+        assert!(!repaired);
+        assert!(!add_missing_bindings(&mut settings));
+    }
+
+    #[test]
+    fn missing_default_binding_is_added() {
+        let mut settings = get_default_settings();
+        settings.bindings.remove("play_pause");
+        assert!(add_missing_bindings(&mut settings));
+        assert!(settings.bindings.contains_key("play_pause"));
+    }
+
+    #[test]
+    fn stored_top_overlay_position_moves_to_bottom() {
+        let mut stored = stored_defaults();
+        stored["overlay_position"] = serde_json::json!("top");
+        let (settings, repaired) = parse_settings(&stored);
+        assert!(!repaired);
+        assert_eq!(settings.overlay_position, OverlayPosition::Bottom);
     }
 }

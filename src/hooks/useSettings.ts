@@ -7,9 +7,7 @@ interface UseSettingsReturn {
   settings: Settings | null;
   isLoading: boolean;
   isUpdating: (key: string) => boolean;
-  audioDevices: AudioDevice[];
   outputDevices: AudioDevice[];
-  audioFeedbackEnabled: boolean;
 
   // Actions
   updateSetting: <K extends keyof Settings>(
@@ -17,8 +15,6 @@ interface UseSettingsReturn {
     value: Settings[K],
   ) => Promise<void>;
   resetSetting: (key: keyof Settings) => Promise<void>;
-  refreshSettings: () => Promise<void>;
-  refreshAudioDevices: () => Promise<void>;
   refreshOutputDevices: () => Promise<void>;
 
   // Binding-specific actions
@@ -31,25 +27,22 @@ interface UseSettingsReturn {
 
 export const useSettings = (): UseSettingsReturn => {
   const store = useSettingsStore();
+  const { initialize, isLoading } = store;
 
   // Initialize on first mount
   useEffect(() => {
-    if (store.isLoading) {
-      store.initialize();
+    if (isLoading) {
+      initialize();
     }
-  }, [store.initialize, store.isLoading]);
+  }, [initialize, isLoading]);
 
   return {
     settings: store.settings,
     isLoading: store.isLoading,
     isUpdating: store.isUpdatingKey,
-    audioDevices: store.audioDevices,
     outputDevices: store.outputDevices,
-    audioFeedbackEnabled: store.settings?.audio_feedback || false,
     updateSetting: store.updateSetting,
     resetSetting: store.resetSetting,
-    refreshSettings: store.refreshSettings,
-    refreshAudioDevices: store.refreshAudioDevices,
     refreshOutputDevices: store.refreshOutputDevices,
     updateBinding: store.updateBinding,
     resetBinding: store.resetBinding,

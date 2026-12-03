@@ -1,8 +1,6 @@
 mod action_coordinator;
 mod actions;
-mod audio_feedback;
-pub mod audio_toolkit;
-mod cli;
+mod audio;
 mod commands;
 mod input;
 mod managers;
@@ -10,13 +8,12 @@ mod model_families;
 mod overlay;
 mod settings;
 mod shortcut;
+#[cfg(unix)]
 mod signal_handle;
 mod text_normalization;
 mod tray;
-mod tray_i18n;
 mod utils;
 
-use cli::CliArgs;
 use tauri_specta::{collect_commands, Builder};
 
 pub use action_coordinator::ActionCoordinator;
@@ -42,12 +39,12 @@ use crate::settings::get_settings;
 /// Resolve paths to the bundled espeak-ng binary and data directory.
 ///
 /// Returns `(Option<PathBuf>, Option<PathBuf>)` — the binary path and data
-/// directory.  These are passed to `KokoroModelParams` so tts-rs can locate
-/// espeak-ng without relying on environment variables or PATH.
+/// directory. The Kokoro engine's phonemizer uses them to find espeak-ng
+/// without relying on environment variables or PATH.
 ///
 /// Best-effort: if the bundled files are missing (e.g. during `cargo test`
-/// or a dev build without resources) we return `None` and tts-rs falls back
-/// to system-installed `espeak-ng`.
+/// or a dev build without resources) we return `None` and the phonemizer
+/// falls back to system-installed `espeak-ng`.
 fn resolve_bundled_espeak_ng(
     app_handle: &AppHandle,
 ) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
@@ -163,8 +160,14 @@ fn initialize_core_logic(
     // Initialize the managers
     let model_manager =
         Arc::new(ModelManager::new(app_handle).expect("Failed to initialize model manager"));
-    let history_manager =
-        Arc::new(HistoryManager::new(app_handle).expect("Failed to initialize history manager"));
+    // History is optional: if its database can't be opened (corrupt, locked,
+    // or from a newer Parrot), run without it instead of failing to start.
+    match HistoryManager::new(app_handle) {
+        Ok(history_manager) => {
+            app_handle.manage(Arc::new(history_manager));
+        }
+        Err(e) => log::error!("Speech history is unavailable: {e:#}"),
+    }
     let speech_manager = Arc::new(
         TTSManager::new(app_handle, model_manager.clone(), espeak_paths)
             .expect("Failed to initialize speech manager"),
@@ -172,8 +175,11 @@ fn initialize_core_logic(
 
     // Add managers to Tauri's managed state
     app_handle.manage(model_manager.clone());
-    app_handle.manage(history_manager.clone());
     app_handle.manage(speech_manager);
+
+    // Installed models keep working on their older files while newer ones download.
+    let replacements = model_manager.clone();
+    tauri::async_runtime::spawn(async move { replacements.download_replacements().await });
 
     // Note: Shortcuts are NOT initialized here.
     // The frontend is responsible for calling the `initialize_shortcuts` command
@@ -232,10 +238,7 @@ fn initialize_core_logic(
                     log::warn!("No TTS model is currently loaded.");
                     return;
                 }
-                match tts_manager.unload_model() {
-                    Ok(()) => log::info!("TTS model unloaded via tray."),
-                    Err(e) => log::error!("Failed to unload TTS model via tray: {}", e),
-                }
+                tts_manager.unload_model();
             }
             "quit" => {
                 app.exit(0);
@@ -247,12 +250,12 @@ fn initialize_core_logic(
     app_handle.manage(tray);
 
     // Initialize tray menu with idle state
-    utils::update_tray_menu(app_handle, None);
+    tray::update_tray_menu(app_handle);
 
     // Refresh tray menu when model state changes (e.g., to update "Unload Model" enabled state)
     let app_handle_for_listener = app_handle.clone();
     app_handle.listen("model-state-changed", move |_| {
-        tray::update_tray_menu(&app_handle_for_listener, None);
+        tray::update_tray_menu(&app_handle_for_listener);
     });
 
     // Apply show_tray_icon setting
@@ -274,25 +277,11 @@ fn initialize_core_logic(
     }
 
     // Create the speaking overlay window (hidden by default)
-    utils::create_speaking_overlay(app_handle);
-}
-
-#[tauri::command]
-#[specta::specta]
-fn trigger_update_check(app: AppHandle) -> Result<(), String> {
-    let settings = settings::get_settings(&app);
-    if !settings.update_checks_enabled {
-        return Ok(());
-    }
-    app.emit("check-for-updates", ())
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    overlay::create_speaking_overlay(app_handle);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let cli_args = CliArgs::from_env();
-
     // Parse console logging directives from RUST_LOG, falling back to info-level logging
     // when the variable is unset
     let console_filter = build_console_filter();
@@ -300,29 +289,17 @@ pub fn run() {
     let specta_builder = Builder::<tauri::Wry>::new().commands(collect_commands![
         shortcut::change_binding,
         shortcut::reset_binding,
-        shortcut::change_audio_feedback_setting,
-        shortcut::change_audio_feedback_volume_setting,
-        shortcut::change_sound_theme_setting,
         shortcut::change_start_hidden_setting,
         shortcut::change_autostart_setting,
         shortcut::change_selected_language_setting,
         shortcut::change_kokoro_voice_setting,
         shortcut::change_overlay_position_setting,
         shortcut::change_model_unload_timeout_setting,
-        shortcut::change_debug_mode_setting,
-        shortcut::change_show_close_button_setting,
         shortcut::suspend_binding,
         shortcut::resume_binding,
-        shortcut::change_app_language_setting,
         shortcut::change_update_checks_setting,
-        shortcut::change_keyboard_implementation_setting,
-        shortcut::get_keyboard_implementation,
         shortcut::change_show_tray_icon_setting,
         shortcut::change_tts_speed_setting,
-        shortcut::change_tts_shorten_first_chunk_setting,
-        shortcut::handy_keys::start_handy_keys_recording,
-        shortcut::handy_keys::stop_handy_keys_recording,
-        trigger_update_check,
         commands::cancel_operation,
         commands::get_app_dir_path,
         commands::get_app_settings,
@@ -335,7 +312,6 @@ pub fn run() {
         commands::initialize_enigo,
         commands::initialize_shortcuts,
         commands::models::get_available_models,
-        commands::models::get_model_info,
         commands::models::get_kokoro_voices,
         commands::models::download_model,
         commands::models::delete_model,
@@ -343,19 +319,11 @@ pub fn run() {
         commands::models::set_active_model,
         commands::models::get_current_model,
         commands::models::get_tts_model_status,
-        commands::models::is_model_loading,
         commands::models::has_any_models_available,
-        commands::models::has_any_models_or_downloads,
-        commands::models::add_huggingface_model,
-        commands::get_model_status,
         commands::preload_tts_model,
         commands::toggle_tts_pause,
-        commands::resize_overlay,
         commands::audio::get_available_output_devices,
         commands::audio::set_selected_output_device,
-        commands::audio::get_selected_output_device,
-        commands::audio::play_test_sound,
-        commands::audio::check_custom_sounds,
         commands::history::get_history_entries,
         commands::history::toggle_history_entry_saved,
         commands::history::get_audio_file_path,
@@ -404,15 +372,8 @@ pub fn run() {
     let builder = builder.plugin(tauri_nspanel::init());
 
     builder
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            let cli = CliArgs::from_args(args.iter().skip(1));
-            if cli.toggle_transcription {
-                signal_handle::send_action_input(app, "speak", "CLI");
-            } else if cli.cancel {
-                crate::utils::cancel_current_operation(app);
-            } else {
-                show_main_window(app);
-            }
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
         }))
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_process::init())
@@ -427,15 +388,8 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             Some(vec![]),
         ))
-        .manage(cli_args.clone())
-        .setup(move |app| {
-            let mut settings = get_settings(app.handle());
-
-            // --debug overrides debug_mode and log level (runtime-only, not persisted)
-            if cli_args.debug {
-                settings.debug_mode = true;
-                settings.log_level = settings::LogLevel::Trace;
-            }
+        .setup(|app| {
+            let settings = get_settings(app.handle());
 
             let tauri_log_level: tauri_plugin_log::LogLevel = settings.log_level.into();
             let file_log_level: log::Level = tauri_log_level.into();
@@ -447,12 +401,8 @@ pub fn run() {
             let espeak_paths = resolve_bundled_espeak_ng(&app_handle);
             initialize_core_logic(&app_handle, espeak_paths);
 
-            if cli_args.no_tray {
-                tray::set_tray_visibility(&app_handle, false);
-            }
-
             // Show main window only if not starting hidden
-            if !(settings.start_hidden || cli_args.start_hidden) {
+            if !settings.start_hidden {
                 if let Some(main_window) = app_handle.get_webview_window("main") {
                     main_window.show().unwrap();
                     main_window.set_focus().unwrap();
@@ -464,9 +414,8 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 let settings = get_settings(window.app_handle());
-                let cli = window.app_handle().state::<CliArgs>();
                 // If the tray icon is hidden, quit the app instead of hiding to tray
-                if !settings.show_tray_icon || cli.no_tray {
+                if !settings.show_tray_icon {
                     window.app_handle().exit(0);
                     return;
                 }
@@ -485,7 +434,7 @@ pub fn run() {
             tauri::WindowEvent::ThemeChanged(theme) => {
                 log::info!("Theme changed to: {:?}", theme);
                 // Update tray icon to match new theme, maintaining idle state
-                utils::change_tray_icon(window.app_handle());
+                tray::change_tray_icon(window.app_handle());
             }
             _ => {}
         })

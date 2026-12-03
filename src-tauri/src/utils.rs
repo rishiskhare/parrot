@@ -1,13 +1,10 @@
 use crate::managers::tts::TTSManager;
+use crate::overlay::hide_speaking_overlay;
 use crate::shortcut;
+use crate::tray::change_tray_icon;
 use log::info;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
-
-// Re-export all utility modules for easy access
-// pub use crate::audio_feedback::*;
-pub use crate::overlay::*;
-pub use crate::tray::*;
 
 /// Centralized cancellation function that can be called from anywhere in the app.
 /// Handles cancelling TTS playback and updates UI state.

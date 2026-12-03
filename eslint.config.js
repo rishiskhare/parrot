@@ -1,17 +1,26 @@
+import js from "@eslint/js";
+import { defineConfig, globalIgnores } from "eslint/config";
 import i18next from "eslint-plugin-i18next";
-import tsParser from "@typescript-eslint/parser";
+import reactHooks from "eslint-plugin-react-hooks";
+import tseslint from "typescript-eslint";
 
-export default [
+export default defineConfig([
+  // Build output, and the bindings tauri-specta generates from the Rust commands.
+  globalIgnores([
+    "dist",
+    "src-tauri",
+    "playwright-report",
+    "test-results",
+    "src/bindings.ts",
+  ]),
+  {
+    files: ["**/*.{js,ts,tsx}"],
+    extends: [js.configs.recommended, tseslint.configs.recommended],
+  },
+  // The React app.
   {
     files: ["src/**/*.{ts,tsx}"],
-    languageOptions: {
-      parser: tsParser,
-      parserOptions: {
-        ecmaFeatures: {
-          jsx: true,
-        },
-      },
-    },
+    extends: [reactHooks.configs.flat.recommended],
     plugins: {
       i18next,
     },
@@ -30,9 +39,9 @@ export default [
             "key",
             "data-*",
             "aria-*",
-          ], // Ignore common non-translatable attributes
+          ],
         },
       ],
     },
   },
-];
+]);

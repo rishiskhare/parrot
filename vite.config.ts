@@ -5,20 +5,25 @@ import { resolve } from "path";
 
 const host = process.env.TAURI_DEV_HOST;
 
-// https://vitejs.dev/config/
-export default defineConfig(async () => ({
+// https://v2.tauri.app/start/frontend/vite/
+export default defineConfig({
   plugins: [react(), tailwindcss()],
 
-  // Path aliases
   resolve: {
     alias: {
       "@": resolve(__dirname, "./src"),
-      "@/bindings": resolve(__dirname, "./src/bindings.ts"),
     },
   },
 
-  // Multiple entry points for main app and overlay
   build: {
+    // Tauri uses Chromium on Windows and WebKit on macOS and Linux
+    target:
+      process.env.TAURI_ENV_PLATFORM == "windows" ? "chrome105" : "safari13",
+    // don't minify for debug builds
+    minify: !process.env.TAURI_ENV_DEBUG,
+    // produce sourcemaps for debug builds
+    sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    // Multiple entry points for main app and overlay
     rollupOptions: {
       input: {
         main: resolve(__dirname, "index.html"),
@@ -48,4 +53,4 @@ export default defineConfig(async () => ({
       ignored: ["**/src-tauri/**"],
     },
   },
-}));
+});

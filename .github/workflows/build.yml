@@ -45,14 +45,16 @@ on:
         default: false
 
 jobs:
+  # Permissions come from the caller: release.yml grants contents: write to
+  # publish, test-build.yml only grants read.
   build:
-    permissions:
-      contents: write
     runs-on: ${{ inputs.platform }}
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
           fetch-depth: 0
@@ -77,37 +79,35 @@ jobs:
             echo "Build profile: release"
           fi
 
-      - name: Setup Bun (standard)
-        if: ${{ !(contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')) }}
-        uses: oven-sh/setup-bun@v2
-
-      # Bun does not fully support Windows ARM64 yet, so we pin the baseline build.
-      # See https://github.com/oven-sh/bun/issues/9824 for details.
-      - name: Setup Bun (Windows ARM64 baseline)
-        if: ${{ contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64') }}
-        uses: oven-sh/setup-bun@v2
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-download-url: "https://github.com/oven-sh/bun/releases/latest/download/bun-windows-x64-baseline.zip"
+          bun-version-file: package.json
 
-      # Rust 1.100 moved build-script OUT_DIRs to target/<profile>/build/<pkg>/<hash>/out,
-      # which breaks ort-sys 2.0.0-rc.11's Windows DLL copy. Unpin after upgrading ort.
-      - name: install Rust 1.99.1
-        uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          # Those targets are only used on macos runners so it's in an `if` to slightly speed up windows and linux builds.
-          targets: ${{ contains(inputs.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      # Installs the toolchain rust-toolchain.toml pins, plus the build target.
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add ${{ inputs.target }}
 
+      # Releases build from scratch so a poisoned cache can't reach a
+      # published, signed build.
       - name: Rust cache
-        uses: swatinem/rust-cache@v2
+        if: inputs.release-id == ''
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "./src-tauri -> target"
           key: ${{ inputs.platform }}-${{ inputs.target }}
 
+      # WebKitGTK is pinned to the version Ubuntu 24.04 shipped with, which
+      # stays in its archive for the release's lifetime, so Linux builds don't
+      # pick up regressions from newer WebKitGTK updates.
       - name: install dependencies (ubuntu 24.04 x64)
         if: contains(inputs.platform, 'ubuntu-24.04') && !contains(inputs.platform, 'arm')
         run: |
           sudo apt-get update
-          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf libasound2-dev libopenblas-dev libx11-dev libxtst-dev libxrandr-dev libgtk-layer-shell0 libgtk-layer-shell-dev \
+          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf xdg-utils libasound2-dev libgtk-layer-shell0 libgtk-layer-shell-dev \
             libwebkit2gtk-4.1-0=2.44.0-2 \
             libwebkit2gtk-4.1-dev=2.44.0-2 \
             libjavascriptcoregtk-4.1-0=2.44.0-2 \
@@ -119,13 +119,7 @@ jobs:
         if: contains(inputs.platform, 'ubuntu-24.04-arm')
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev libopenblas-dev libx11-dev libxtst-dev libxrandr-dev libgtk-layer-shell0 libgtk-layer-shell-dev xdg-utils
-
-      - name: install dependencies (ubuntu 22.04)
-        if: contains(inputs.platform, 'ubuntu-22.04') && !contains(inputs.platform, 'arm')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev libopenblas-dev libx11-dev libxtst-dev libxrandr-dev libgtk-layer-shell0 libgtk-layer-shell-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils libasound2-dev libgtk-layer-shell0 libgtk-layer-shell-dev
 
       - name: Verify gtk-layer-shell runtime dependency (Ubuntu)
         if: contains(inputs.platform, 'ubuntu')
@@ -133,100 +127,12 @@ jobs:
           dpkg-query -W -f='${Status}\n' libgtk-layer-shell0 | grep -q "install ok installed"
           ldconfig -p | grep -q "libgtk-layer-shell.so.0"
 
-      - name: Install Vulkan SDK (Windows x64)
-        if: contains(inputs.platform, 'windows') && !contains(inputs.target, 'aarch64')
-        uses: humbletim/install-vulkan-sdk@v1.2
-        with:
-          version: 1.4.309.0
-          cache: true
-
-      # humbletim/install-vulkan-sdk@v1.2 cannot target Windows ARM64 yet.
-      # Download prebuilt binaries (Bin) + build headers/libs from source.
-      # See https://github.com/humbletim/install-vulkan-sdk/pull/22 for prebuilt ARM64 support progress.
-      - name: Prepare Vulkan SDK env (Windows ARM64)
-        if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
-        shell: pwsh
-        run: |
-          $sdkDir = Join-Path $env:GITHUB_WORKSPACE "VULKAN_SDK"
-          New-Item -ItemType Directory -Force -Path $sdkDir | Out-Null
-          Add-Content -Path $env:GITHUB_ENV -Value "VULKAN_SDK=$sdkDir"
-
-      - name: Download Vulkan SDK binaries (Windows ARM64)
-        if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
-        shell: pwsh
-        run: |
-          $url = "https://sdk.lunarg.com/sdk/download/1.4.309.0/warm/InstallVulkanARM64-1.4.309.0.exe"
-          $outFile = "vulkan_sdk_arm.exe"
-          Write-Host "Downloading Vulkan SDK binaries from $url"
-          Invoke-WebRequest -Uri $url -OutFile $outFile
-
-      - name: Extract Vulkan SDK binaries (Windows ARM64)
-        if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
-        shell: pwsh
-        run: |
-          $sdkDir = $env:VULKAN_SDK
-          $sevenZip = (Get-Command 7z.exe -ErrorAction Stop).Source
-          Write-Host "Extracting binaries to $sdkDir"
-          & $sevenZip x "./vulkan_sdk_arm.exe" "-o$sdkDir" -aoa
-          $binPath = Join-Path $sdkDir "Bin"
-          Add-Content -Path $env:GITHUB_PATH -Value $binPath
-          Write-Host "Verifying glslc..."
-          & (Join-Path $binPath "glslc.exe") --version
-
-      - name: Build Vulkan SDK headers and libs (Windows ARM64)
-        if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
-        uses: humbletim/setup-vulkan-sdk@v1.2.1
-        with:
-          vulkan-query-version: 1.4.309.0
-          vulkan-components: Vulkan-Headers, Vulkan-Loader
-          vulkan-use-cache: true
-
       - name: Install trusted-signing-cli
         if: contains(inputs.platform, 'windows') && inputs.sign-binaries
-        run: cargo install trusted-signing-cli
-
-      - name: Prepare Vulkan SDK for Ubuntu 24.04
-        if: contains(inputs.platform, 'ubuntu-24.04') && !contains(inputs.platform, 'arm')
-        run: |
-          wget -qO- https://packages.lunarg.com/lunarg-signing-key-pub.asc | sudo tee /etc/apt/trusted.gpg.d/lunarg.asc
-          sudo wget -qO /etc/apt/sources.list.d/lunarg-vulkan-1.3.290-noble.list https://packages.lunarg.com/vulkan/1.3.290/lunarg-vulkan-1.3.290-noble.list
-          sudo apt update
-          sudo apt install vulkan-sdk -y
-          sudo apt-get install -y mesa-vulkan-drivers
-
-      - name: Prepare Vulkan SDK for Ubuntu ARM64
-        if: contains(inputs.platform, 'ubuntu') && contains(inputs.platform, 'arm')
-        uses: jakoch/install-vulkan-sdk-action@v1
-        with:
-          vulkan_version: 1.4.335.0
-          cache: true
-
-      - name: Install Vulkan runtime libraries (Ubuntu ARM64)
-        if: contains(inputs.platform, 'ubuntu') && contains(inputs.platform, 'arm')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers
-
-      - name: Prepare Vulkan SDK for Ubuntu 22.04
-        if: contains(inputs.platform, 'ubuntu-22.04') && !contains(inputs.platform, 'arm')
-        run: |
-          wget -qO- https://packages.lunarg.com/lunarg-signing-key-pub.asc | sudo tee /etc/apt/trusted.gpg.d/lunarg.asc
-          sudo wget -qO /etc/apt/sources.list.d/lunarg-vulkan-1.3.290-jammy.list https://packages.lunarg.com/vulkan/1.3.290/lunarg-vulkan-1.3.290-jammy.list
-          sudo apt update
-          sudo apt install vulkan-sdk -y
-          sudo apt-get install -y mesa-vulkan-drivers
+        run: cargo install trusted-signing-cli --version 0.11.0 --locked
 
       - name: install frontend dependencies
-        if: ${{ !(contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')) }}
-        run: bun install
-
-      - name: install frontend dependencies (Windows ARM64)
-        if: ${{ contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64') }}
-        run: bun install --cpu=arm64
-
-      - name: rustup install target
-        if: ${{ inputs.target != '' && !contains(inputs.target, 'x86_64-unknown-linux-gnu') && !contains(inputs.target, 'aarch64-unknown-linux-gnu') && !contains(inputs.target, 'x86_64-pc-windows-msvc') }}
-        run: rustup target add ${{ inputs.target }}
+        run: bun install --frozen-lockfile
 
       - name: import Apple Developer Certificate
         if: contains(inputs.platform, 'macos') && inputs.sign-binaries
@@ -265,7 +171,10 @@ jobs:
           echo "APPLE_SIGNING_IDENTITY=$CERT_ID" >> "$GITHUB_ENV"
           echo "Certificate imported: $CERT_ID"
 
+      # Only signed builds get the updater key: Test Builds of a PR number run
+      # that PR's code, which must never see it.
       - name: Configure updater signing key
+        if: inputs.sign-binaries
         shell: bash
         env:
           TAURI_KEY_BASE64: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -297,7 +206,7 @@ jobs:
           if [[ -n "${{ inputs.asset-prefix }}" ]]; then
             patched_platform="${{ inputs.asset-prefix }}_${patched_platform}"
           fi
-          echo "platform=${patched_platform}" >> $GITHUB_OUTPUT
+          echo "platform=${patched_platform}" >> "$GITHUB_OUTPUT"
 
       - name: Bundle espeak-ng binary (macOS)
         if: contains(inputs.platform, 'macos')
@@ -371,7 +280,7 @@ jobs:
 
           # Bundle shared libraries so the binary works on systems without
           # espeak-ng installed.  LD_LIBRARY_PATH is set at runtime by
-          # tts-rs to point at the binary's parent directory.
+          # the phonemizer to point at the binary's parent directory.
           for lib in libespeak-ng.so.1 libpcaudio.so.0; do
             LIB_PATH="$(ldconfig -p | grep "$lib" | head -1 | awk '{print $NF}')"
             if [ -n "$LIB_PATH" ] && [ -f "$LIB_PATH" ]; then
@@ -384,6 +293,8 @@ jobs:
 
           # Set RPATH so the binary looks next to itself for shared libs
           if command -v patchelf &>/dev/null; then
+            # $ORIGIN is for the dynamic loader, not the shell.
+            # shellcheck disable=SC2016
             patchelf --set-rpath '$ORIGIN' "$DEST/espeak-ng"
             echo "Set RPATH to \$ORIGIN"
           else
@@ -397,7 +308,12 @@ jobs:
           $ErrorActionPreference = "Stop"
           $espeakVersion = "1.51"
           $msiUrl = "https://github.com/espeak-ng/espeak-ng/releases/download/$espeakVersion/espeak-ng-X64.msi"
+          # The release publishes no checksum, so this is the hash of the MSI as
+          # first downloaded; it fails the build if the file ever changes.
+          $msiSha256 = "5368d9dab4e1371f35b2cdc4f4053e28060d450c3328038a783bdb9d2476e3bf"
           Invoke-WebRequest -Uri $msiUrl -OutFile espeak-ng.msi
+          $actual = (Get-FileHash espeak-ng.msi -Algorithm SHA256).Hash
+          if ($actual -ne $msiSha256) { throw "espeak-ng.msi SHA-256 is $actual, expected $msiSha256" }
           $installDir = "$PWD\espeak-install"
           Start-Process msiexec -ArgumentList "/i","espeak-ng.msi","/qn","INSTALLDIR=$installDir" -Wait -NoNewWindow
 
@@ -416,8 +332,39 @@ jobs:
           }
           Write-Host "Bundled espeak-ng from: $($bin.FullName)"
 
+      # Each platform bundles a different espeak-ng build (Homebrew's latest,
+      # Ubuntu's package, the pinned Windows MSI). Fail the build if one can't
+      # read the bundled data, rather than ship an app that can't speak.
+      - name: Check bundled espeak-ng reads the bundled data
+        shell: bash
+        run: |
+          set -uo pipefail
+          BIN=src-tauri/resources/espeak-ng/espeak-ng
+          if [ -f "$BIN.exe" ]; then BIN="$BIN.exe"; fi
+          # espeak-ng silently falls back to its own data if this folder is missing.
+          if [ ! -f src-tauri/resources/espeak-ng-data/phondata ]; then
+            echo "::error::bundled espeak-ng-data is missing"
+            exit 1
+          fi
+          speak() {
+            echo "test one" | "$BIN" --ipa --tie=^ --stdin -q -v "$1" --path src-tauri/resources 2>&1
+          }
+          for lang in en-us en-gb es fr hi it ja pt-br cmn; do
+            if ! out=$(speak "$lang") || [ -z "$out" ]; then
+              echo "::error::bundled espeak-ng can't read the bundled data for $lang: $out"
+              exit 1
+            fi
+            echo "$lang: $out"
+          done
+          # German isn't bundled, so it must fail; if it works, espeak-ng read
+          # some other data folder instead of the bundled one.
+          if speak de >/dev/null; then
+            echo "::error::espeak-ng is not using the bundled data"
+            exit 1
+          fi
+
       - name: Build with Tauri
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_ID: ${{ inputs.sign-binaries && secrets.APPLE_ID || '' }}
@@ -432,18 +379,19 @@ jobs:
           # inherited from GITHUB_ENV (set by earlier steps only when secrets exist).
           # They must NOT appear here — even an empty string triggers Tauri's signing
           # codepath, which fails when no real credential is present.
-          WHISPER_NO_AVX: ${{ contains(inputs.platform, 'ubuntu') && !contains(inputs.platform, 'arm') && 'ON' || '' }}
-          WHISPER_NO_AVX2: ${{ contains(inputs.platform, 'ubuntu') && !contains(inputs.platform, 'arm') && 'ON' || '' }}
         with:
           tagName: ${{ inputs.release-id && format('v{0}', steps.get-version.outputs.version) || '' }}
           releaseName: ${{ inputs.release-id && format('v{0}', steps.get-version.outputs.version) || '' }}
           releaseId: ${{ inputs.release-id }}
           assetNamePattern: ${{ steps.patch-release-name.outputs.platform }}
-          args: ${{ inputs.build-args }}
+          # --locked makes cargo fail instead of re-resolving if Cargo.lock is
+          # stale. Unsigned builds have no updater key, so they skip the updater
+          # artifacts, which only releases publish.
+          args: ${{ inputs.build-args }}${{ !inputs.sign-binaries && ' -c {"bundle":{"createUpdaterArtifacts":false}}' || '' }} -- --locked
 
       - name: Upload artifacts (macOS)
         if: inputs.upload-artifacts && contains(inputs.platform, 'macos')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.asset-prefix }}-${{ inputs.target }}
           path: |
@@ -451,66 +399,30 @@ jobs:
             src-tauri/target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/macos/*.app
           retention-days: 30
 
-      - name: Install FUSE for AppImage processing
+      # Tauri CLI 2.12+ bundles a linuxdeploy that leaves out libwayland-client.
+      # This guards against a CLI or runner change bringing it back.
+      - name: Check the AppImage doesn't bundle libwayland-client
         if: contains(inputs.platform, 'ubuntu')
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y fuse libfuse2
-
-      - name: Remove libwayland-client.so from AppImage
-        if: contains(inputs.platform, 'ubuntu')
-        run: |
-          # Find the AppImage file
-          APPIMAGE_PATH=$(find src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/appimage -name "*.AppImage" | head -1)
-
-          if [ -n "$APPIMAGE_PATH" ]; then
-            echo "Processing AppImage: $APPIMAGE_PATH"
-
-            # Make AppImage executable
-            chmod +x "$APPIMAGE_PATH"
-
-            # Extract AppImage
-            cd "$(dirname "$APPIMAGE_PATH")"
-            APPIMAGE_NAME=$(basename "$APPIMAGE_PATH")
-
-            # Extract using the AppImage itself
-            "./$APPIMAGE_NAME" --appimage-extract
-
-            # Remove libwayland-client.so files
-            echo "Removing libwayland-client.so files..."
-            find squashfs-root -name "libwayland-client.so*" -type f -delete
-
-            # List what was removed for verification
-            echo "Files remaining in lib directories:"
-            find squashfs-root -name "lib*" -type d | head -5 | while read dir; do
-              echo "Contents of $dir:"
-              ls "$dir" | grep -E "(wayland|fuse)" || echo "  No wayland/fuse libraries found"
-            done
-
-            # Detect architecture and get appropriate appimagetool
-            if [[ "$(uname -m)" == "aarch64" ]]; then
-              APPIMAGETOOL_ARCH="aarch64"
-            else
-              APPIMAGETOOL_ARCH="x86_64"
-            fi
-
-            wget -q "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-${APPIMAGETOOL_ARCH}.AppImage"
-            chmod +x "appimagetool-${APPIMAGETOOL_ARCH}.AppImage"
-
-            # Repackage AppImage with no-appstream to avoid warnings
-            ARCH="${APPIMAGETOOL_ARCH}" "./appimagetool-${APPIMAGETOOL_ARCH}.AppImage" --no-appstream squashfs-root "$APPIMAGE_NAME"
-
-            # Clean up
-            rm -rf squashfs-root "appimagetool-${APPIMAGETOOL_ARCH}.AppImage"
-
-            echo "libwayland-client.so removed from AppImage successfully"
-          else
-            echo "No AppImage found to process"
+          set -euo pipefail
+          APPIMAGE=$(find src-tauri/target -path "*/bundle/appimage/*.AppImage" -print -quit)
+          if [ -z "$APPIMAGE" ]; then
+            echo "::error::no AppImage was built"
+            exit 1
+          fi
+          APPIMAGE=$(realpath "$APPIMAGE")
+          WORK=$(mktemp -d)
+          (cd "$WORK" && "$APPIMAGE" --appimage-extract >/dev/null)
+          # A bundled libwayland-client breaks EGL on hosts with newer Mesa.
+          if [ -n "$(find "$WORK/squashfs-root" -name 'libwayland-client.so*' -print -quit)" ]; then
+            echo "::error::the AppImage bundles libwayland-client"
+            exit 1
           fi
 
       - name: Upload artifacts (Linux)
         if: inputs.upload-artifacts && contains(inputs.platform, 'ubuntu')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.asset-prefix }}-${{ inputs.platform }}-${{ inputs.target }}
           path: |
@@ -521,7 +433,7 @@ jobs:
 
       - name: Upload artifacts (Windows)
         if: inputs.upload-artifacts && contains(inputs.platform, 'windows')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.asset-prefix }}-${{ inputs.target }}
           # Default Windows builds place bundles under release/, but cross-compiles (ARM64) nest under target/<triple>/release.

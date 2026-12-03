@@ -1,5 +1,4 @@
 use anyhow::Result;
-use chrono::{DateTime, Local, Utc};
 use log::{debug, error, info, warn};
 use rusqlite::{params, Connection, OptionalExtension};
 use rusqlite_migration::{Migrations, M};
@@ -7,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::fs;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::audio_toolkit::save_wav_file;
+use crate::audio::save_wav_file;
 
 const AUDIO_DIR_NAME: &str = "audio";
 const LEGACY_RECORDINGS_DIR_NAME: &str = "recordings";
@@ -17,6 +17,10 @@ const LEGACY_RECORDINGS_DIR_NAME: &str = "recordings";
 /// Database migrations for speech history.
 /// Each migration is applied in order. The library tracks which migrations
 /// have been applied using SQLite's user_version pragma.
+///
+/// Parrot 26.11.1 and earlier fail to start if the database is at a newer
+/// migration than they know, so add migrations only when a schema change is
+/// worth breaking downgrades.
 static MIGRATIONS: &[M] = &[M::up(
     "CREATE TABLE IF NOT EXISTS transcription_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -34,8 +38,14 @@ pub struct HistoryEntry {
     pub file_name: String,
     pub timestamp: i64,
     pub saved: bool,
-    pub title: String,
     pub text: String,
+}
+
+/// Seconds since the Unix epoch.
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 pub struct HistoryManager {
@@ -129,9 +139,8 @@ impl HistoryManager {
         text: String,
         sample_rate: u32,
     ) -> Result<()> {
-        let timestamp = Utc::now().timestamp();
+        let timestamp = unix_now();
         let file_name = format!("parrot-{}.wav", timestamp);
-        let title = self.format_timestamp_title(timestamp);
 
         // Save WAV file
         if !self.audio_dir.exists() {
@@ -141,7 +150,7 @@ impl HistoryManager {
         save_wav_file(file_path, &audio_samples, sample_rate)?;
 
         // Save to database
-        self.save_to_database(file_name, timestamp, title, text)?;
+        self.save_to_database(file_name, timestamp, text)?;
 
         // Clean up old entries
         self.cleanup_old_entries()?;
@@ -154,17 +163,13 @@ impl HistoryManager {
         Ok(())
     }
 
-    fn save_to_database(
-        &self,
-        file_name: String,
-        timestamp: i64,
-        title: String,
-        text: String,
-    ) -> Result<()> {
+    fn save_to_database(&self, file_name: String, timestamp: i64, text: String) -> Result<()> {
         let conn = self.get_connection()?;
+        // `title` isn't shown anywhere (the UI formats the timestamp), but the
+        // column is NOT NULL and kept so 26.11.1 can still open this database.
         conn.execute(
-            "INSERT INTO transcription_history (file_name, timestamp, saved, title, transcription_text) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![file_name, timestamp, false, title, text],
+            "INSERT INTO transcription_history (file_name, timestamp, saved, title, transcription_text) VALUES (?1, ?2, ?3, '', ?4)",
+            params![file_name, timestamp, false, text],
         )?;
 
         debug!("Saved speech entry to database");
@@ -257,7 +262,7 @@ impl HistoryManager {
         let conn = self.get_connection()?;
 
         // Calculate cutoff timestamp (current time minus retention period)
-        let now = Utc::now().timestamp();
+        let now = unix_now();
         let cutoff_timestamp = match retention_period {
             crate::settings::HistoryRetentionPeriod::Days3 => now - (3 * 24 * 60 * 60), // 3 days in seconds
             crate::settings::HistoryRetentionPeriod::Weeks2 => now - (2 * 7 * 24 * 60 * 60), // 2 weeks in seconds
@@ -294,7 +299,7 @@ impl HistoryManager {
     pub async fn get_history_entries(&self) -> Result<Vec<HistoryEntry>> {
         let conn = self.get_connection()?;
         let mut stmt = conn.prepare(
-            "SELECT id, file_name, timestamp, saved, title, transcription_text FROM transcription_history ORDER BY timestamp DESC"
+            "SELECT id, file_name, timestamp, saved, transcription_text FROM transcription_history ORDER BY timestamp DESC"
         )?;
 
         let rows = stmt.query_map([], |row| {
@@ -303,7 +308,6 @@ impl HistoryManager {
                 file_name: row.get("file_name")?,
                 timestamp: row.get("timestamp")?,
                 saved: row.get("saved")?,
-                title: row.get("title")?,
                 text: row.get("transcription_text")?,
             })
         })?;
@@ -323,7 +327,7 @@ impl HistoryManager {
 
     fn get_latest_entry_with_conn(conn: &Connection) -> Result<Option<HistoryEntry>> {
         let mut stmt = conn.prepare(
-            "SELECT id, file_name, timestamp, saved, title, transcription_text
+            "SELECT id, file_name, timestamp, saved, transcription_text
              FROM transcription_history
              ORDER BY timestamp DESC
              LIMIT 1",
@@ -336,7 +340,6 @@ impl HistoryManager {
                     file_name: row.get("file_name")?,
                     timestamp: row.get("timestamp")?,
                     saved: row.get("saved")?,
-                    title: row.get("title")?,
                     text: row.get("transcription_text")?,
                 })
             })
@@ -383,7 +386,7 @@ impl HistoryManager {
     pub async fn get_entry_by_id(&self, id: i64) -> Result<Option<HistoryEntry>> {
         let conn = self.get_connection()?;
         let mut stmt = conn.prepare(
-            "SELECT id, file_name, timestamp, saved, title, transcription_text
+            "SELECT id, file_name, timestamp, saved, transcription_text
              FROM transcription_history WHERE id = ?1",
         )?;
 
@@ -394,7 +397,6 @@ impl HistoryManager {
                     file_name: row.get("file_name")?,
                     timestamp: row.get("timestamp")?,
                     saved: row.get("saved")?,
-                    title: row.get("title")?,
                     text: row.get("transcription_text")?,
                 })
             })
@@ -433,16 +435,6 @@ impl HistoryManager {
 
         Ok(())
     }
-
-    fn format_timestamp_title(&self, timestamp: i64) -> String {
-        if let Some(utc_datetime) = DateTime::from_timestamp(timestamp, 0) {
-            // Convert UTC to local timezone
-            let local_datetime = utc_datetime.with_timezone(&Local);
-            local_datetime.format("%B %e, %Y - %l:%M%p").to_string()
-        } else {
-            format!("Speech {}", timestamp)
-        }
-    }
 }
 
 #[cfg(test)]
@@ -450,35 +442,33 @@ mod tests {
     use super::*;
     use rusqlite::{params, Connection};
 
+    /// An in-memory database with every migration applied, as the app runs them.
     fn setup_conn() -> Connection {
-        let conn = Connection::open_in_memory().expect("open in-memory db");
-        conn.execute_batch(
-            "CREATE TABLE transcription_history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                file_name TEXT NOT NULL,
-                timestamp INTEGER NOT NULL,
-                saved BOOLEAN NOT NULL DEFAULT 0,
-                title TEXT NOT NULL,
-                transcription_text TEXT NOT NULL
-            );",
-        )
-        .expect("create transcription_history table");
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        let migrations = Migrations::new(MIGRATIONS.to_vec());
+        migrations.validate().expect("valid migrations");
+        migrations.to_latest(&mut conn).expect("apply migrations");
         conn
     }
 
     fn insert_entry(conn: &Connection, timestamp: i64, text: &str) {
         conn.execute(
             "INSERT INTO transcription_history (file_name, timestamp, saved, title, transcription_text)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                format!("parrot-{}.wav", timestamp),
-                timestamp,
-                false,
-                format!("Recording {}", timestamp),
-                text,
-            ],
+             VALUES (?1, ?2, ?3, '', ?4)",
+            params![format!("parrot-{}.wav", timestamp), timestamp, false, text],
         )
         .expect("insert history entry");
+    }
+
+    /// Parrot 26.11.1 knows only the first migration and won't start on a
+    /// database past it. Raise this only when breaking downgrades is intended.
+    #[test]
+    fn schema_stays_readable_by_26_11_1() {
+        let conn = setup_conn();
+        let version: i32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("read user_version");
+        assert_eq!(version, 1);
     }
 
     #[test]

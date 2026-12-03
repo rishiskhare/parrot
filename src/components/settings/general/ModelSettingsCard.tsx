@@ -4,18 +4,15 @@ import { SettingsGroup } from "../../ui/SettingsGroup";
 import { LanguageSelector } from "../LanguageSelector";
 import { KokoroVoiceSelector } from "../KokoroVoiceSelector";
 import { useModelStore } from "../../../stores/modelStore";
-import type { ModelInfo } from "@/bindings";
 
 export const ModelSettingsCard: React.FC = () => {
   const { t } = useTranslation();
   const { currentModel, models } = useModelStore();
 
-  const currentModelInfo = models.find((m: ModelInfo) => m.id === currentModel);
+  const currentModelInfo = models.find((m) => m.id === currentModel);
 
-  const supportsLanguageSelection = currentModelInfo?.engine_type === "Kokoro";
-
-  // Don't render anything if no model is selected or no settings available
-  if (!currentModel || !currentModelInfo || !supportsLanguageSelection) {
+  // Language and voice settings exist only for Kokoro models.
+  if (currentModelInfo?.engine_type !== "Kokoro") {
     return null;
   }
 
@@ -26,13 +23,9 @@ export const ModelSettingsCard: React.FC = () => {
       })}
     >
       <LanguageSelector
-        descriptionMode="tooltip"
-        grouped={true}
         supportedLanguages={currentModelInfo.supported_languages}
       />
-      {currentModelInfo?.engine_type === "Kokoro" && (
-        <KokoroVoiceSelector descriptionMode="tooltip" grouped={true} />
-      )}
+      <KokoroVoiceSelector />
     </SettingsGroup>
   );
 };

@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import type { ModelInfo } from "@/bindings";
 import type { ModelCardStatus } from "./ModelCard";
 import ModelCard from "./ModelCard";
 import ParrotTextLogo from "../icons/ParrotTextLogo";
@@ -18,7 +17,6 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
     downloadModel,
     selectModel,
     downloadingModels,
-    extractingModels,
     downloadProgress,
     downloadStats,
   } = useModelStore();
@@ -26,15 +24,14 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
 
   const isDownloading = selectedModelId !== null;
 
-  // Watch for the selected model to finish downloading + extracting
+  // Watch for the selected model to finish downloading
   useEffect(() => {
     if (!selectedModelId) return;
 
     const model = models.find((m) => m.id === selectedModelId);
     const stillDownloading = selectedModelId in downloadingModels;
-    const stillExtracting = selectedModelId in extractingModels;
 
-    if (model?.is_downloaded && !stillDownloading && !stillExtracting) {
+    if (model?.is_downloaded && !stillDownloading) {
       // Model is ready — select it and transition
       selectModel(selectedModelId).then((success) => {
         if (success) {
@@ -49,9 +46,9 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
     selectedModelId,
     models,
     downloadingModels,
-    extractingModels,
     selectModel,
     onModelSelected,
+    t,
   ]);
 
   const handleDownloadModel = async (modelId: string) => {
@@ -65,7 +62,6 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
   };
 
   const getModelStatus = (modelId: string): ModelCardStatus => {
-    if (modelId in extractingModels) return "extracting";
     if (modelId in downloadingModels) return "downloading";
     return "downloadable";
   };
@@ -90,9 +86,8 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
       <div className="max-w-[600px] w-full mx-auto text-center flex-1 flex flex-col min-h-0">
         <div className="flex flex-col gap-4 pb-6">
           {models
-            .filter((m: ModelInfo) => !m.is_downloaded)
-            .filter((model: ModelInfo) => model.is_recommended)
-            .map((model: ModelInfo) => (
+            .filter((model) => !model.is_downloaded && model.is_recommended)
+            .map((model) => (
               <ModelCard
                 key={model.id}
                 model={model}
@@ -107,13 +102,9 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
             ))}
 
           {models
-            .filter((m: ModelInfo) => !m.is_downloaded)
-            .filter((model: ModelInfo) => !model.is_recommended)
-            .sort(
-              (a: ModelInfo, b: ModelInfo) =>
-                Number(a.size_mb) - Number(b.size_mb),
-            )
-            .map((model: ModelInfo) => (
+            .filter((model) => !model.is_downloaded && !model.is_recommended)
+            .sort((a, b) => a.size_mb - b.size_mb)
+            .map((model) => (
               <ModelCard
                 key={model.id}
                 model={model}
