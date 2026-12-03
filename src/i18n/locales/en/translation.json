@@ -303,8 +303,9 @@
     "loadDirectory": "Error loading directory: {{error}}"
   },
   "overlay": {
-    "speaking": "Speaking...",
     "processing": "Processing...",
-    "reading": "Reading:"
+    "stop": "Stop",
+    "pause": "Pause",
+    "resume": "Resume"
   }
 }

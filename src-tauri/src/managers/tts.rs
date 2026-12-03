@@ -19,7 +19,9 @@ use crate::managers::history::HistoryManager;
 use crate::managers::model::{EngineType, ModelManager};
 use crate::settings::{get_settings, ModelUnloadTimeout};
 use crate::text_normalization::normalize_text_for_tts;
-use crate::utils::{hide_speaking_overlay, show_processing_overlay, show_speaking_overlay};
+use crate::utils::{
+    hide_speaking_overlay, show_overlay_caption, show_processing_overlay, show_speaking_overlay,
+};
 
 /// The built-in default model.
 pub const MODEL_ID: &str = "kokoro";
@@ -576,10 +578,10 @@ impl TTSManager {
             let mut collected_samples: Vec<f32> = Vec::new();
             let mut collected_sample_rate: u32 = 24000;
             let mut crossfade_tail: Option<Vec<f32>> = None;
-            // Channel for sending (chunk_index, duration_secs) to the overlay
-            // text updater thread as chunks are appended to the audio sink.
-            let (chunk_dur_tx, chunk_dur_rx) = mpsc::channel::<(usize, f32)>();
-            let mut chunk_dur_rx = Some(chunk_dur_rx);
+            // Sends each chunk to the overlay updater thread as it is
+            // appended to the audio sink.
+            let (chunk_tx, chunk_rx) = mpsc::channel::<ChunkPlayback>();
+            let mut chunk_rx = Some(chunk_rx);
 
             for (chunk_index, chunk) in chunks.iter().enumerate() {
                 if !request_is_active(&generation, &active_request, request_id) {
@@ -677,7 +679,7 @@ impl TTSManager {
                 }
                 // Use the post-trim sample count (what's actually appended to
                 // the sink now) rather than chunk_audio_seconds (pre-trim) so
-                // the overlay text updater's sleep timing doesn't drift ahead
+                // the overlay updater's timing doesn't drift ahead
                 // of real playback by CROSSFADE_SAMPLES on every chunk.
                 let appended_audio_seconds = samples.len() as f32 / synthesis.sample_rate as f32;
                 shared_sink.append(SamplesBuffer::new(
@@ -685,9 +687,12 @@ impl TTSManager {
                     NonZero::new(synthesis.sample_rate).unwrap(),
                     samples,
                 ));
-                // Feed the overlay text updater thread so it can schedule
-                // when to show each chunk's text during playback.
-                let _ = chunk_dur_tx.send((chunk_index, appended_audio_seconds));
+                // Feed the overlay updater thread so it can follow this
+                // chunk's playback.
+                let _ = chunk_tx.send(ChunkPlayback {
+                    index: chunk_index,
+                    duration_secs: appended_audio_seconds,
+                });
 
                 if !started_playback {
                     if !request_is_active(&generation, &active_request, request_id) {
@@ -698,20 +703,22 @@ impl TTSManager {
                     }
                     started_playback = true;
                     lifecycle_state.store(TtsLifecycleState::Speaking as u8, Ordering::SeqCst);
-                    show_speaking_overlay(&app_handle, chunks.first().cloned());
+                    let first_caption = chunks
+                        .first()
+                        .and_then(|chunk| caption_pages(chunk).into_iter().next());
+                    show_speaking_overlay(&app_handle, first_caption);
                     crate::shortcut::register_play_pause_shortcut(&app_handle);
                     shared_sink.play();
 
-                    // Spawn overlay text updater: sleeps through each chunk's
-                    // audio duration and emits the next chunk's text at the
-                    // right moment, pausing the timer when TTS is paused.
-                    if let Some(rx) = chunk_dur_rx.take() {
+                    // Spawn the overlay updater: follows playback to show
+                    // captions, pausing with playback.
+                    if let Some(rx) = chunk_rx.take() {
                         let overlay_chunks = Arc::clone(&chunks);
                         let overlay_lifecycle = Arc::clone(&lifecycle_state);
                         let overlay_generation = Arc::clone(&generation);
                         let overlay_app = app_handle.clone();
                         thread::spawn(move || {
-                            overlay_text_updater(
+                            overlay_updater(
                                 rx,
                                 &overlay_chunks,
                                 &overlay_lifecycle,
@@ -744,7 +751,7 @@ impl TTSManager {
             }
 
             // Drop the sender so the overlay updater thread knows no more chunks are coming.
-            drop(chunk_dur_tx);
+            drop(chunk_tx);
 
             // Flush any held-back crossfade tail from the final chunk
             if let Some(tail) = crossfade_tail.take() {
@@ -874,88 +881,112 @@ impl TTSManager {
     }
 }
 
-/// Runs on a dedicated thread. Receives `(chunk_index, duration_secs)` from the
-/// synthesis loop and emits `overlay-text` events timed to when each chunk
-/// actually starts playing, so the overlay shows the text being read aloud.
+/// One chunk as appended to the audio sink, for the overlay to follow.
+struct ChunkPlayback {
+    index: usize,
+    duration_secs: f32,
+}
+
+/// Runs on a dedicated thread. Receives each chunk from the synthesis loop in
+/// playback order and follows its playback, updating the overlay's caption as
+/// the audio plays.
 ///
-/// The timer pauses when TTS playback is paused and exits when the request
-/// is cancelled or all chunks have been emitted.
-fn overlay_text_updater(
-    rx: mpsc::Receiver<(usize, f32)>,
+/// Exits when the request ends or all chunks have played.
+fn overlay_updater(
+    rx: mpsc::Receiver<ChunkPlayback>,
     chunks: &[String],
     lifecycle_state: &AtomicU8,
     generation: &AtomicU64,
     request_id: u64,
     app_handle: &AppHandle,
 ) {
-    // Collect chunk durations as they arrive from the synthesis loop.
-    // We emit each chunk's text *before* sleeping through its duration,
-    // which correctly handles both the normal case (chunks pre-buffered)
-    // and the "gap" case (synthesis lagging behind playback).
-    let mut pending: Vec<(usize, f32)> = Vec::new();
-    let mut current: usize = 0; // index of the chunk we're about to sleep through
-
-    // Chunk 0's text is already shown by show_speaking_overlay.
-
     loop {
-        if generation.load(Ordering::SeqCst) != request_id {
+        // Waiting here also covers a chunk whose synthesis lags behind
+        // playback: its captions start when its audio does.
+        let playback = match rx.recv_timeout(OVERLAY_TICK) {
+            Ok(playback) => playback,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if generation.load(Ordering::SeqCst) != request_id {
+                    return;
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        let Some(chunk) = chunks.get(playback.index) else {
+            continue;
+        };
+        if !follow_chunk(
+            &playback,
+            chunk,
+            lifecycle_state,
+            generation,
+            request_id,
+            app_handle,
+        ) {
             return;
         }
-
-        // Drain any newly arrived chunk durations
-        while let Ok(entry) = rx.try_recv() {
-            pending.push(entry);
-        }
-
-        // Wait until we have timing info for the current chunk
-        if current >= pending.len() {
-            match rx.recv_timeout(Duration::from_millis(50)) {
-                Ok(entry) => pending.push(entry),
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
-            }
-            if current >= pending.len() {
-                continue;
-            }
-        }
-
-        // Emit the current chunk's text. Chunk 0 is already displayed by
-        // show_speaking_overlay; for subsequent chunks this fires right
-        // when the chunk starts playing — whether it was pre-buffered or
-        // arrived after a synthesis gap.
-        if current > 0 {
-            let (chunk_idx, _) = pending[current];
-            if let Some(text) = chunks.get(chunk_idx) {
-                let _ = app_handle.emit("overlay-text", text.as_str());
-            }
-        }
-
-        // Sleep through the current chunk's audio duration
-        let (_chunk_idx, duration_secs) = pending[current];
-        let sleep_target = Duration::from_secs_f32(duration_secs);
-        let mut slept = Duration::ZERO;
-
-        while slept < sleep_target {
-            if generation.load(Ordering::SeqCst) != request_id {
-                return;
-            }
-
-            let state = lifecycle_state.load(Ordering::SeqCst);
-            if state == TtsLifecycleState::Paused as u8 {
-                thread::sleep(Duration::from_millis(50));
-                continue;
-            }
-            if state != TtsLifecycleState::Speaking as u8 {
-                return;
-            }
-
-            let step = Duration::from_millis(50).min(sleep_target - slept);
-            thread::sleep(step);
-            slept += step;
-        }
-
-        current += 1;
     }
+}
+
+/// Updates the caption through one chunk's playback, on a clock that stops
+/// while playback is paused. A chunk longer than one caption is shown as
+/// several, each for its share of the audio by character count.
+/// Returns false if the request ended first.
+fn follow_chunk(
+    playback: &ChunkPlayback,
+    chunk: &str,
+    lifecycle_state: &AtomicU8,
+    generation: &AtomicU64,
+    request_id: u64,
+    app_handle: &AppHandle,
+) -> bool {
+    let captions = caption_pages(chunk);
+    let duration = Duration::from_secs_f32(playback.duration_secs);
+    let total_chars = captions.iter().map(|c| c.chars().count()).sum::<usize>() as f32;
+    let mut chars_so_far = 0;
+    let caption_ends: Vec<Duration> = captions
+        .iter()
+        .map(|caption| {
+            chars_so_far += caption.chars().count();
+            duration.mul_f32(chars_so_far as f32 / total_chars)
+        })
+        .collect();
+
+    // show_speaking_overlay already shows the first chunk's first caption.
+    if playback.index > 0 {
+        if let Some(caption) = captions.first() {
+            show_overlay_caption(app_handle, caption);
+        }
+    }
+
+    let mut caption_idx = 0;
+    let mut elapsed = Duration::ZERO;
+    while elapsed < duration {
+        if generation.load(Ordering::SeqCst) != request_id {
+            return false;
+        }
+        let state = lifecycle_state.load(Ordering::SeqCst);
+        if state == TtsLifecycleState::Paused as u8 {
+            thread::sleep(OVERLAY_TICK);
+            continue;
+        }
+        if state != TtsLifecycleState::Speaking as u8 {
+            return false;
+        }
+
+        while caption_idx + 1 < captions.len() && elapsed >= caption_ends[caption_idx] {
+            caption_idx += 1;
+            show_overlay_caption(app_handle, &captions[caption_idx]);
+        }
+
+        // Advance by the time that actually passed, so oversleeping doesn't
+        // accumulate into the overlay lagging behind the audio.
+        let started = Instant::now();
+        thread::sleep(OVERLAY_TICK.min(duration - elapsed));
+        elapsed += started.elapsed();
+    }
+    true
 }
 
 /// Linear crossfade: blend `prev_tail` into the beginning of `samples`.
@@ -1340,12 +1371,42 @@ fn clause_end(text: &str, budget: usize) -> Option<usize> {
     })
 }
 
+/// Most characters the overlay shows at once: about two lines of its text
+/// box (see SpeakingOverlay.css). Longer chunks are shown as several captions.
+const CAPTION_MAX_CHARS: usize = 100;
+
+/// Splits a chunk into captions that fit the overlay, breaking between words
+/// into captions of similar length.
+fn caption_pages(text: &str) -> Vec<String> {
+    let total = text.chars().count();
+    let target = total.div_ceil(total.div_ceil(CAPTION_MAX_CHARS).max(1));
+    let mut captions = Vec::new();
+    let mut caption = String::new();
+    for word in text.split_whitespace() {
+        if !caption.is_empty() {
+            caption.push(' ');
+        }
+        caption.push_str(word);
+        if caption.chars().count() >= target {
+            captions.push(std::mem::take(&mut caption));
+        }
+    }
+    if !caption.is_empty() {
+        captions.push(caption);
+    }
+    captions
+}
+
+/// How often the overlay follows playback.
+const OVERLAY_TICK: Duration = Duration::from_millis(50);
+
 #[cfg(test)]
 mod tests {
     use super::{
-        normalize_kokoro_language_code, request_is_active, select_kokoro_voice_for_text,
-        select_voice_for_language, sentence_language, split_for_playback,
-        take_engine_for_active_request, FIRST_CHUNK_MAX_CHARS,
+        caption_pages, normalize_kokoro_language_code, request_is_active,
+        select_kokoro_voice_for_text, select_voice_for_language, sentence_language,
+        split_for_playback, take_engine_for_active_request, CAPTION_MAX_CHARS,
+        FIRST_CHUNK_MAX_CHARS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -1625,5 +1686,29 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
             worker.join().expect("worker thread should join"),
             "take_engine should abort when request is cancelled"
         );
+    }
+
+    #[test]
+    fn short_chunk_is_one_caption() {
+        assert_eq!(caption_pages("Hello there."), vec!["Hello there."]);
+    }
+
+    #[test]
+    fn long_chunk_splits_into_similar_captions_between_words() {
+        let text = "Before that, I studied computer science at UC Berkeley, where I \
+                    co-authored GEPA, an evolutionary algorithm that lets AI systems \
+                    improve by reflecting on their own prior attempts at a task, without \
+                    retraining model weights.";
+        let captions = caption_pages(text);
+        assert_eq!(captions.len(), 3);
+        assert_eq!(captions.join(" "), text);
+        let longest_word = text
+            .split_whitespace()
+            .map(|w| w.chars().count())
+            .max()
+            .unwrap();
+        for caption in &captions {
+            assert!(caption.chars().count() <= CAPTION_MAX_CHARS + longest_word);
+        }
     }
 }

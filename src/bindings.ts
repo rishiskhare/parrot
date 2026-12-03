@@ -367,12 +367,6 @@ async toggleTtsPause() : Promise<Result<boolean, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Resizes the overlay window to match the frontend's rendered content height.
- */
-async resizeOverlay(contentHeight: number) : Promise<void> {
-    await TAURI_INVOKE("resize_overlay", { contentHeight });
-},
 async getAvailableOutputDevices() : Promise<Result<AudioDevice[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_available_output_devices") };
