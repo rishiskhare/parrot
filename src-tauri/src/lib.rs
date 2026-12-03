@@ -39,12 +39,12 @@ use crate::settings::get_settings;
 /// Resolve paths to the bundled espeak-ng binary and data directory.
 ///
 /// Returns `(Option<PathBuf>, Option<PathBuf>)` — the binary path and data
-/// directory.  These are passed to `KokoroEngine::with_espeak` so tts-rs can locate
-/// espeak-ng without relying on environment variables or PATH.
+/// directory. The Kokoro engine's phonemizer uses them to find espeak-ng
+/// without relying on environment variables or PATH.
 ///
 /// Best-effort: if the bundled files are missing (e.g. during `cargo test`
-/// or a dev build without resources) we return `None` and tts-rs falls back
-/// to system-installed `espeak-ng`.
+/// or a dev build without resources) we return `None` and the phonemizer
+/// falls back to system-installed `espeak-ng`.
 fn resolve_bundled_espeak_ng(
     app_handle: &AppHandle,
 ) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {

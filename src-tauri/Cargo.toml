@@ -8,11 +8,6 @@ edition = "2021"
 license = "MIT"
 default-run = "parrot"
 
-# tts-rs shares this lockfile, so its tests run with Parrot's pinned
-# dependencies: `cargo test --workspace`.
-[workspace]
-members = ["crates/tts-rs"]
-
 [profile.dev]
 incremental = true # Compile your binary in smaller steps.
 
@@ -61,8 +56,13 @@ reqwest = { version = "0.12", features = ["json", "stream"] }
 futures-util = "0.3"
 sha2 = "0.10.9"
 rusqlite = { version = "0.43", features = ["bundled"] }
-tts-rs = { path = "crates/tts-rs", features = ["kokoro"] }
 pulldown-cmark = "0.13"
+# Kokoro engine (model_families/kokoro)
+ort = "2.0.0-rc.15"
+ndarray = "0.17"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+wsola = "0.3"
+thiserror = "2.0.16"
 sentencex = "0.1.35"
 specta = "=2.0.0-rc.22"
 specta-typescript = "0.0.9"

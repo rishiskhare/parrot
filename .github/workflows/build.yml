@@ -280,7 +280,7 @@ jobs:
 
           # Bundle shared libraries so the binary works on systems without
           # espeak-ng installed.  LD_LIBRARY_PATH is set at runtime by
-          # tts-rs to point at the binary's parent directory.
+          # the phonemizer to point at the binary's parent directory.
           for lib in libespeak-ng.so.1 libpcaudio.so.0; do
             LIB_PATH="$(ldconfig -p | grep "$lib" | head -1 | awk '{print $NF}')"
             if [ -n "$LIB_PATH" ] && [ -f "$LIB_PATH" ]; then

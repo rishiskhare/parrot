@@ -1,3 +1,4 @@
+use crate::model_families::kokoro::phonemizer::voice_lang;
 use crate::model_families::{self, LoadContext, SpeechEngine};
 use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, HostTrait};
@@ -12,7 +13,6 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
-use tts_rs::engines::kokoro::phonemizer::voice_lang;
 
 use crate::managers::history::HistoryManager;
 use crate::managers::model::{EngineType, ModelManager};
@@ -24,7 +24,8 @@ use crate::text_normalization::normalize_text_for_tts;
 pub const MODEL_ID: &str = "kokoro";
 const ENGINE_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(2);
 /// Number of samples to crossfade between text-level chunks (10ms @ 24kHz).
-/// Matches the crossfade length used by tts-rs for sub-chunk blending.
+/// Matches the crossfade length the Kokoro model uses between its sub-chunks
+/// (`model_families/kokoro/model.rs`).
 const CROSSFADE_SAMPLES: usize = 240;
 
 #[derive(Clone, Debug, Serialize)]

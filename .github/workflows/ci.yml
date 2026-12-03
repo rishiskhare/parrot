@@ -116,18 +116,12 @@ jobs:
 
       - name: Run Rust tests
         working-directory: src-tauri
-        run: cargo test --workspace --locked
+        run: cargo test --locked
 
       # Lints the Linux-only code, which macOS builds never compile.
       - name: Run Clippy
         working-directory: src-tauri
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      # Parrot always enables tts-rs's kokoro feature, so this also checks the
-      # library's build without it.
-      - name: Run Clippy on tts-rs without features
-        working-directory: src-tauri
-        run: cargo clippy -p tts-rs --all-targets --no-default-features --locked -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
 
   # Lints the workflows, including the shell in run: steps (with shellcheck).
   actionlint:
@@ -178,4 +172,4 @@ jobs:
 
       - name: Run Clippy
         working-directory: src-tauri
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings

@@ -5,13 +5,17 @@
 //! in [`FAMILIES`], and add its catalog entry to the model manager. Download,
 //! playback, history and the Models UI work unchanged.
 
-mod kokoro;
+pub mod kokoro;
 
 use std::path::{Path, PathBuf};
 
-use tts_rs::SynthesisResult;
-
 use crate::managers::model::EngineType;
+
+/// Audio from one synthesis call: mono samples at `sample_rate` Hz.
+pub struct SynthesisResult {
+    pub samples: Vec<f32>,
+    pub sample_rate: u32,
+}
 
 /// A loaded model that can turn text into audio.
 pub trait SpeechEngine: Send {

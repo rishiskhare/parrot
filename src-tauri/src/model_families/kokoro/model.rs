@@ -39,10 +39,8 @@ pub enum KokoroError {
     EspeakNotFound,
     #[error("Phonemization failed: {0}")]
     PhonemizerFailed(String),
-    #[error("Voice '{0}' not found. Call list_voices() to see available voices.")]
+    #[error("Voice '{0}' isn't in the installed voice pack")]
     VoiceNotFound(String),
-    #[error("Model not loaded. Call load_model() first.")]
-    ModelNotLoaded,
     #[error("Invalid config.json: {0}")]
     Config(String),
     #[error("Failed to parse voice file: {0}")]
@@ -96,7 +94,7 @@ impl KokoroModel {
             return Err(KokoroError::Io(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!(
-                    "Voice file not found at {}. Download it from the Kokoro model repository.",
+                    "Voice file not found at {}. Download Kokoro again in Settings → Models.",
                     voices_path.display()
                 ),
             )));
@@ -347,7 +345,8 @@ mod tests {
 
     #[test]
     fn find_onnx_file_skips_graph_caches_and_picks_by_name() {
-        let dir = std::env::temp_dir().join(format!("tts-rs-find-onnx-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("parrot-kokoro-find-onnx-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for name in [
             "kokoro-optimized.onnx",
@@ -366,7 +365,8 @@ mod tests {
 
     #[test]
     fn find_onnx_file_errors_without_a_model() {
-        let dir = std::env::temp_dir().join(format!("tts-rs-no-onnx-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("parrot-kokoro-no-onnx-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("kokoro-optimized.onnx"), b"").unwrap();
 

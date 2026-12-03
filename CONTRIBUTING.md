@@ -276,8 +276,8 @@ bun run lint:fix      # ESLint with auto-fix
 bun run typecheck     # TypeScript
 bun run format        # Prettier + cargo fmt
 bun run format:check  # Check formatting without changes
-cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings
-cd src-tauri && cargo test --workspace
+cd src-tauri && cargo clippy --all-targets -- -D warnings
+cd src-tauri && cargo test
 ```
 
 **Git hooks:** `bun install` sets up a pre-commit hook (Lefthook) that checks formatting and lint on the files you're committing. If it fails, run `bun run format` or fix the lint errors, then commit again. To skip it for one commit, use `git commit --no-verify`; CI still runs every check.
@@ -328,13 +328,11 @@ By contributing to Parrot, you agree that your contributions will be licensed un
 
 ## Adding a TTS model family
 
-Each kind of model (e.g. Kokoro) lives in `src-tauri/src/model_families/`. To add one:
+Each kind of model lives in its own folder in `src-tauri/src/model_families/`; `kokoro/` is the example. To add one:
 
-1. Implement the engine in `src-tauri/crates/tts-rs/src/engines/` (load + synthesize to `SynthesisResult`).
+1. Add `src-tauri/src/model_families/<family>/` with an engine that implements `SpeechEngine` (list voices, synthesize text to a `SynthesisResult`) and a `ModelFamily` whose `load` returns it.
 2. Add a variant to `EngineType` in `src-tauri/src/managers/model.rs`.
-3. Add `src-tauri/src/model_families/<family>.rs` implementing `ModelFamily`:
-   - `detect` returns the models it can run from a Hugging Face repo's file list (empty if none),
-   - `load` returns a `Box<dyn SpeechEngine>`.
-4. List it in `FAMILIES` in `src-tauri/src/model_families/mod.rs`.
+3. List the family in `FAMILIES` in `src-tauri/src/model_families/mod.rs`.
+4. Add a function like `kokoro_model()` that returns its catalog entry (files, download URLs, SHA-256), and insert it into `available_models` in `ModelManager::new` (`src-tauri/src/managers/model.rs`).
 
-Downloads, playback, history and the Models page then work for the new family without further changes. The `add_huggingface_model` command can import a repo for any listed family; the Models page has no input for it yet.
+Downloads, playback, history and the Models page then work for the new family without further changes.

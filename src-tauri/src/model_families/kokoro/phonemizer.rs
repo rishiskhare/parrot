@@ -415,7 +415,7 @@ mod tests {
         map_espeak_to_kokoro, phoneme_string, phonemize, phonemize_segments_batch, run_espeak,
         split_text_parts, EspeakConfig, TextPart, ESPEAK_SEGMENT_SEPARATOR,
     };
-    use crate::engines::kokoro::vocab::hardcoded_vocab;
+    use crate::model_families::kokoro::vocab::hardcoded_vocab;
     use std::process::Command;
 
     fn espeak_available() -> bool {
@@ -444,7 +444,7 @@ mod tests {
             return;
         }
         let bundled = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../resources/espeak-ng-data")
+            .join("resources/espeak-ng-data")
             .canonicalize()
             .unwrap();
         let long_dir = std::env::temp_dir()
