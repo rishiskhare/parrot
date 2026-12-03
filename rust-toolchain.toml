@@ -1,0 +1,6 @@
+[toolchain]
+# Rust 1.100 moved build-script OUT_DIRs, which breaks ort-sys 2.0.0-rc.11's
+# Windows DLL copy. Raise this after upgrading ort.
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

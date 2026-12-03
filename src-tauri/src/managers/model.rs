@@ -151,7 +151,7 @@ impl ModelManager {
                 .iter()
                 .map(|c| {
                     model_dir
-                        .join(format!("{}.partial", &c.filename))
+                        .join(format!("{}.partial", c.filename))
                         .metadata()
                         .map(|m| m.len())
                         .unwrap_or(0)
@@ -234,7 +234,7 @@ impl ModelManager {
 
         for component in &model_info.components {
             let final_path = model_dir.join(&component.filename);
-            let partial_path = model_dir.join(format!("{}.partial", &component.filename));
+            let partial_path = model_dir.join(format!("{}.partial", component.filename));
 
             // Skip components that are already fully downloaded.
             if final_path.exists() {
