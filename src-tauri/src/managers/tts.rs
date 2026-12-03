@@ -1,7 +1,7 @@
 use crate::model_families::{self, LoadContext, SpeechEngine};
 use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, HostTrait};
-use log::{debug, error, info, warn};
+use log::{debug, error, info};
 use rodio::buffer::SamplesBuffer;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player};
 use serde::Serialize;
@@ -16,9 +16,7 @@ use tts_rs::engines::kokoro::phonemizer::voice_lang;
 
 use crate::managers::history::HistoryManager;
 use crate::managers::model::{EngineType, ModelManager};
-use crate::overlay::{
-    hide_speaking_overlay, show_overlay_caption, show_processing_overlay, show_speaking_overlay,
-};
+use crate::overlay::{hide_speaking_overlay, show_overlay_caption, show_speaking_overlay};
 use crate::settings::{get_settings, ModelUnloadTimeout};
 use crate::text_normalization::normalize_text_for_tts;
 
@@ -32,9 +30,18 @@ const CROSSFADE_SAMPLES: usize = 240;
 #[derive(Clone, Debug, Serialize)]
 pub struct ModelStateEvent {
     pub event_type: String,
-    pub model_id: Option<String>,
-    pub model_name: Option<String>,
     pub error: Option<String>,
+}
+
+/// Tells the frontend the model started loading, loaded, failed or unloaded.
+fn emit_model_state(app: &AppHandle, event_type: &str, error: Option<String>) {
+    let _ = app.emit(
+        "model-state-changed",
+        ModelStateEvent {
+            event_type: event_type.to_string(),
+            error,
+        },
+    );
 }
 
 #[repr(u8)]
@@ -89,10 +96,12 @@ impl TTSManager {
         let current_sink = Arc::new(Mutex::new(None));
         let last_activity = Arc::new(AtomicU64::new(now_ms()));
         let shutdown_signal = Arc::new(AtomicBool::new(false));
+        let loaded_model_id = Arc::new(Mutex::new(None));
 
         // Spawn idle watcher thread
         {
             let engine_clone = Arc::clone(&engine);
+            let loaded_model_id_clone = Arc::clone(&loaded_model_id);
             let app_handle_clone = app_handle.clone();
             let last_activity_clone = Arc::clone(&last_activity);
             let shutdown_signal_clone = Arc::clone(&shutdown_signal);
@@ -120,17 +129,9 @@ impl TTSManager {
                         if now.saturating_sub(last) > limit_seconds * 1000 {
                             let is_loaded = engine_is_loaded(&engine_clone);
                             if is_loaded {
-                                debug!("Unloading TTS model due to inactivity");
                                 *engine_clone.lock().unwrap() = None;
-                                let _ = app_handle_clone.emit(
-                                    "model-state-changed",
-                                    ModelStateEvent {
-                                        event_type: "unloaded".to_string(),
-                                        model_id: None,
-                                        model_name: None,
-                                        error: None,
-                                    },
-                                );
+                                *loaded_model_id_clone.lock().unwrap() = None;
+                                emit_model_state(&app_handle_clone, "unloaded", None);
                                 info!("TTS model unloaded due to inactivity");
                             }
                         }
@@ -142,7 +143,7 @@ impl TTSManager {
 
         Ok(Self {
             engine,
-            loaded_model_id: Arc::new(Mutex::new(None)),
+            loaded_model_id,
             app_handle: app_handle.clone(),
             model_manager,
             is_loading,
@@ -249,15 +250,7 @@ impl TTSManager {
             };
 
             info!("Loading {} model from {:?}", model_name, model_dir);
-            let _ = app_handle.emit(
-                "model-state-changed",
-                ModelStateEvent {
-                    event_type: "loading_started".to_string(),
-                    model_id: Some(model_id.clone()),
-                    model_name: Some(model_name.clone()),
-                    error: None,
-                },
-            );
+            emit_model_state(&app_handle, "loading_started", None);
             let load_result = model_families::family_for(&engine_type).load(&LoadContext {
                 model_dir: &model_dir,
                 espeak_bin: espeak_ng_path.clone(),
@@ -289,27 +282,11 @@ impl TTSManager {
 
             if let Some(error_msg) = load_error {
                 hide_speaking_overlay(&app_handle);
-                let _ = app_handle.emit(
-                    "model-state-changed",
-                    ModelStateEvent {
-                        event_type: "loading_failed".to_string(),
-                        model_id: Some(model_id.clone()),
-                        model_name: Some(model_name),
-                        error: Some(error_msg.clone()),
-                    },
-                );
+                emit_model_state(&app_handle, "loading_failed", Some(error_msg.clone()));
                 let _ = app_handle.emit("tts-error", error_msg);
             } else {
                 info!("{} model loaded successfully", model_name);
-                let _ = app_handle.emit(
-                    "model-state-changed",
-                    ModelStateEvent {
-                        event_type: "loaded".to_string(),
-                        model_id: Some(model_id.clone()),
-                        model_name: Some(model_name),
-                        error: None,
-                    },
-                );
+                emit_model_state(&app_handle, "loaded", None);
             }
             *is_loading_arc.lock().unwrap() = false;
             condvar.notify_all();
@@ -362,22 +339,12 @@ impl TTSManager {
         }
     }
 
-    /// Unload the Kokoro engine from memory and emit a model-state-changed event.
-    pub fn unload_model(&self) -> Result<()> {
-        debug!("Unloading TTS model");
+    /// Unload the engine from memory and emit a model-state-changed event.
+    pub fn unload_model(&self) {
         *self.engine.lock().unwrap() = None;
         *self.loaded_model_id.lock().unwrap() = None;
-        let _ = self.app_handle.emit(
-            "model-state-changed",
-            ModelStateEvent {
-                event_type: "unloaded".to_string(),
-                model_id: None,
-                model_name: None,
-                error: None,
-            },
-        );
+        emit_model_state(&self.app_handle, "unloaded", None);
         info!("TTS model unloaded");
-        Ok(())
     }
 
     /// Unloads the model immediately if the ModelUnloadTimeout setting is set to Immediately.
@@ -387,9 +354,7 @@ impl TTSManager {
             && self.is_model_loaded()
         {
             info!("Immediately unloading TTS model after {}", context);
-            if let Err(e) = self.unload_model() {
-                warn!("Failed to immediately unload TTS model: {}", e);
-            }
+            self.unload_model();
         }
     }
 
@@ -434,22 +399,9 @@ impl TTSManager {
         thread::spawn(move || {
             let started_at = Instant::now();
 
-            {
-                let mut loading = is_loading.lock().unwrap();
-                while *loading {
-                    loading = condvar.wait(loading).unwrap();
-                }
-            }
-
-            if generation.load(Ordering::SeqCst) != request_id
-                || active_request.load(Ordering::SeqCst) != request_id
-            {
-                return;
-            }
-
-            if !engine_is_loaded(&engine) {
-                let message = "Kokoro model is not loaded. Install model files and try again.";
-                error!("{}", message);
+            // Ends this request with an error the user sees.
+            let fail = |message: &str| {
+                error!("{message}");
                 if set_idle_and_cleanup_for_request(
                     &generation,
                     &active_request,
@@ -460,12 +412,31 @@ impl TTSManager {
                 ) {
                     let _ = app_handle.emit("tts-error", message);
                 }
+            };
+
+            {
+                let mut loading = is_loading.lock().unwrap();
+                while *loading {
+                    loading = condvar.wait(loading).unwrap();
+                }
+            }
+
+            if !request_is_active(&generation, &active_request, request_id) {
                 return;
             }
 
-            // Show "Processing..." overlay immediately so the user gets feedback
-            // before the first audio chunk is synthesized.
-            show_processing_overlay(&app_handle);
+            if !engine_is_loaded(&engine) {
+                // The loader has already reported why the model isn't loaded.
+                set_idle_and_cleanup_for_request(
+                    &generation,
+                    &active_request,
+                    request_id,
+                    &lifecycle_state,
+                    &current_sink,
+                    &app_handle,
+                );
+                return;
+            }
 
             let tts_settings = get_settings(&app_handle);
             let tts_speed = tts_settings.tts_speed;
@@ -492,48 +463,25 @@ impl TTSManager {
 
             let chunks = split_for_playback(&normalized_text, sentence_language(&selected_voice));
             if chunks.is_empty() {
-                let message = "No readable text found for TTS.";
-                error!("{}", message);
-                if set_idle_and_cleanup_for_request(
-                    &generation,
-                    &active_request,
-                    request_id,
-                    &lifecycle_state,
-                    &current_sink,
-                    &app_handle,
-                ) {
-                    let _ = app_handle.emit("tts-error", message);
-                }
+                fail("No readable text found for TTS.");
                 return;
             }
 
-            let _stream = match open_output_stream(&app_handle) {
+            let stream = match open_output_stream(&app_handle) {
                 Ok(s) => s,
                 Err(e) => {
-                    error!("{}", e);
-                    if set_idle_and_cleanup_for_request(
-                        &generation,
-                        &active_request,
-                        request_id,
-                        &lifecycle_state,
-                        &current_sink,
-                        &app_handle,
-                    ) {
-                        let _ = app_handle.emit("tts-error", e);
-                    }
+                    fail(&e);
                     return;
                 }
             };
 
-            let player = Player::connect_new(_stream.mixer());
+            let player = Player::connect_new(stream.mixer());
             player.pause();
             let shared_sink = Arc::new(player);
 
             {
                 let mut sink_guard = current_sink.lock().unwrap();
-                if generation.load(Ordering::SeqCst) != request_id
-                    || active_request.load(Ordering::SeqCst) != request_id
-                {
+                if !request_is_active(&generation, &active_request, request_id) {
                     return;
                 }
                 *sink_guard = Some(ActiveSink {
@@ -542,19 +490,15 @@ impl TTSManager {
                 });
             }
 
+            // Ends this request after a stop or a newer request replaced it.
+            let abandon = || {
+                shared_sink.stop();
+                clear_active_request_if_owned(&active_request, request_id);
+                clear_sink_if_owned_by_request(&current_sink, request_id);
+            };
+
             if !engine_is_loaded(&engine) {
-                let message = "Kokoro model is not loaded. Install model files and try again.";
-                error!("{}", message);
-                if set_idle_and_cleanup_for_request(
-                    &generation,
-                    &active_request,
-                    request_id,
-                    &lifecycle_state,
-                    &current_sink,
-                    &app_handle,
-                ) {
-                    let _ = app_handle.emit("tts-error", message);
-                }
+                fail("Kokoro model is not loaded. Install model files and try again.");
                 return;
             }
 
@@ -580,9 +524,7 @@ impl TTSManager {
 
             for (chunk_index, chunk) in chunks.iter().enumerate() {
                 if !request_is_active(&generation, &active_request, request_id) {
-                    shared_sink.stop();
-                    clear_active_request_if_owned(&active_request, request_id);
-                    clear_sink_if_owned_by_request(&current_sink, request_id);
+                    abandon();
                     return;
                 }
 
@@ -599,16 +541,14 @@ impl TTSManager {
                 ) {
                     Some(e) => e,
                     None => {
-                        clear_active_request_if_owned(&active_request, request_id);
-                        clear_sink_if_owned_by_request(&current_sink, request_id);
+                        abandon();
                         return;
                     }
                 };
 
                 if !request_is_active(&generation, &active_request, request_id) {
                     return_engine_to_slot(&engine, kokoro_engine);
-                    clear_active_request_if_owned(&active_request, request_id);
-                    clear_sink_if_owned_by_request(&current_sink, request_id);
+                    abandon();
                     return;
                 }
 
@@ -623,26 +563,14 @@ impl TTSManager {
                 let synth_elapsed_secs = synth_start.elapsed().as_secs_f32();
 
                 if !request_is_active(&generation, &active_request, request_id) {
-                    shared_sink.stop();
-                    clear_active_request_if_owned(&active_request, request_id);
-                    clear_sink_if_owned_by_request(&current_sink, request_id);
+                    abandon();
                     return;
                 }
 
                 let synthesis = match synth_result {
                     Ok(synthesis) => synthesis,
                     Err(err) => {
-                        error!("{}", err);
-                        if set_idle_and_cleanup_for_request(
-                            &generation,
-                            &active_request,
-                            request_id,
-                            &lifecycle_state,
-                            &current_sink,
-                            &app_handle,
-                        ) {
-                            let _ = app_handle.emit("tts-error", err);
-                        }
+                        fail(&err);
                         return;
                     }
                 };
@@ -691,9 +619,7 @@ impl TTSManager {
 
                 if !started_playback {
                     if !request_is_active(&generation, &active_request, request_id) {
-                        shared_sink.stop();
-                        clear_active_request_if_owned(&active_request, request_id);
-                        clear_sink_if_owned_by_request(&current_sink, request_id);
+                        abandon();
                         return;
                     }
                     started_playback = true;
@@ -758,36 +684,19 @@ impl TTSManager {
             }
 
             if !started_playback {
-                let message = "TTS generated empty audio output.";
-                error!("{}", message);
-                if set_idle_and_cleanup_for_request(
-                    &generation,
-                    &active_request,
-                    request_id,
-                    &lifecycle_state,
-                    &current_sink,
-                    &app_handle,
-                ) {
-                    let _ = app_handle.emit("tts-error", message);
-                }
+                fail("TTS generated empty audio output.");
                 return;
             }
 
             while !shared_sink.empty() {
-                if generation.load(Ordering::SeqCst) != request_id
-                    || active_request.load(Ordering::SeqCst) != request_id
-                {
-                    shared_sink.stop();
-                    clear_active_request_if_owned(&active_request, request_id);
-                    clear_sink_if_owned_by_request(&current_sink, request_id);
+                if !request_is_active(&generation, &active_request, request_id) {
+                    abandon();
                     return;
                 }
                 thread::sleep(Duration::from_millis(10));
             }
 
-            if generation.load(Ordering::SeqCst) == request_id
-                && active_request.load(Ordering::SeqCst) == request_id
-            {
+            if request_is_active(&generation, &active_request, request_id) {
                 clear_active_request_if_owned(&active_request, request_id);
                 lifecycle_state.store(TtsLifecycleState::Idle as u8, Ordering::SeqCst);
                 clear_sink_if_owned_by_request(&current_sink, request_id);
@@ -1131,47 +1040,15 @@ fn resolve_preferred_voice_selection(
         .cloned()
 }
 
+/// The first voice for `language`, else the first English voice, else the
+/// first voice. `available_voices` is sorted and de-duplicated.
 fn select_voice_for_language(language: &str, available_voices: &[String]) -> String {
-    let mut canonical_voices: Vec<&str> = available_voices
+    voice_prefixes_for_language(language)
         .iter()
-        .filter_map(|voice| {
-            let trimmed = voice.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        })
-        .collect();
-    canonical_voices.sort_unstable();
-    canonical_voices.dedup();
-
-    let prefixes = voice_prefixes_for_language(language);
-    let fallback_prefixes = voice_prefixes_for_language("en-us");
-
-    for prefix in prefixes {
-        if let Some(voice) = canonical_voices
-            .iter()
-            .find(|voice| voice.starts_with(prefix))
-            .copied()
-        {
-            return voice.to_string();
-        }
-    }
-
-    for prefix in fallback_prefixes {
-        if let Some(voice) = canonical_voices
-            .iter()
-            .find(|voice| voice.starts_with(prefix))
-            .copied()
-        {
-            return voice.to_string();
-        }
-    }
-
-    canonical_voices
-        .first()
-        .map(|voice| voice.to_string())
+        .chain(voice_prefixes_for_language("en-us"))
+        .find_map(|prefix| available_voices.iter().find(|v| v.starts_with(prefix)))
+        .or(available_voices.first())
+        .cloned()
         .unwrap_or_else(|| "af_heart".to_string())
 }
 

@@ -52,7 +52,7 @@ pub async fn delete_model(
 
     // Unload TTS model from memory if it's the one being deleted
     if tts_manager.get_current_model().as_deref() == Some(model_id.as_str()) {
-        tts_manager.unload_model().map_err(|e| e.to_string())?;
+        tts_manager.unload_model();
     }
 
     model_manager
@@ -86,7 +86,7 @@ pub async fn set_active_model(
     if tts_manager.is_model_loaded()
         && tts_manager.get_current_model().as_deref() != Some(model_id.as_str())
     {
-        tts_manager.unload_model().map_err(|e| e.to_string())?;
+        tts_manager.unload_model();
     }
     tts_manager.initiate_model_load();
 

@@ -233,10 +233,7 @@ fn initialize_core_logic(
                     log::warn!("No TTS model is currently loaded.");
                     return;
                 }
-                match tts_manager.unload_model() {
-                    Ok(()) => log::info!("TTS model unloaded via tray."),
-                    Err(e) => log::error!("Failed to unload TTS model via tray: {}", e),
-                }
+                tts_manager.unload_model();
             }
             "quit" => {
                 app.exit(0);

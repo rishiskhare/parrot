@@ -9,8 +9,6 @@ import DownloadProgressDisplay from "./DownloadProgressDisplay";
 
 interface ModelStateEvent {
   event_type: string;
-  model_id?: string;
-  model_name?: string;
   error?: string;
 }
 
