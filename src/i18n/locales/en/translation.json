@@ -44,6 +44,7 @@
     "loading": "Loading {{modelName}}...",
     "loadingGeneric": "Loading...",
     "modelError": "Model Error",
+    "statusTitle": "Model status: {{status}}",
     "statusCheckFailed": "Failed to check model status",
     "loadFailed": "Failed to load model",
     "switchFailed": "Failed to switch model",
@@ -225,7 +226,8 @@
     "downloading": "Downloading... {{progress}}%",
     "installing": "Installing...",
     "preparing": "Preparing...",
-    "checkForUpdates": "Check for updates"
+    "checkForUpdates": "Check for updates",
+    "updateFailed": "Update failed. Please try again."
   },
   "common": {
     "selectOption": "Select an option...",

@@ -39,16 +39,6 @@ export const ModelsSettings: React.FC = () => {
     return "downloadable";
   };
 
-  const getDownloadProgress = (modelId: string): number | undefined => {
-    const progress = downloadProgress[modelId];
-    return progress?.percentage;
-  };
-
-  const getDownloadSpeed = (modelId: string): number | undefined => {
-    const stats = downloadStats[modelId];
-    return stats?.speed;
-  };
-
   const handleModelSelect = async (modelId: string) => {
     setSwitchingModelId(modelId);
     try {
@@ -56,10 +46,6 @@ export const ModelsSettings: React.FC = () => {
     } finally {
       setSwitchingModelId(null);
     }
-  };
-
-  const handleModelDownload = async (modelId: string) => {
-    await downloadModel(modelId);
   };
 
   const handleModelDelete = async (modelId: string) => {
@@ -136,11 +122,11 @@ export const ModelsSettings: React.FC = () => {
       model={model}
       status={getModelStatus(model.id)}
       onSelect={handleModelSelect}
-      onDownload={handleModelDownload}
+      onDownload={downloadModel}
       onDelete={handleModelDelete}
       onCancel={handleModelCancel}
-      downloadProgress={getDownloadProgress(model.id)}
-      downloadSpeed={getDownloadSpeed(model.id)}
+      downloadProgress={downloadProgress[model.id]?.percentage}
+      downloadSpeed={downloadStats[model.id]?.speed}
       showRecommended={false}
     />
   );

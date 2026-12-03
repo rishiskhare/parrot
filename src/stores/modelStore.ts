@@ -4,14 +4,14 @@ import { produce } from "immer";
 import { listen } from "@tauri-apps/api/event";
 import { commands, type ModelInfo } from "@/bindings";
 
-interface DownloadProgress {
+export interface DownloadProgress {
   model_id: string;
   downloaded: number;
   total: number;
   percentage: number;
 }
 
-interface DownloadStats {
+export interface DownloadStats {
   startTime: number;
   lastUpdate: number;
   totalDownloaded: number;

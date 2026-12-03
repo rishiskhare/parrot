@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { listen } from "@tauri-apps/api/event";
+import { toast } from "sonner";
 import { ProgressBar } from "../shared";
 import { useSettings } from "../../hooks/useSettings";
 
@@ -126,6 +127,7 @@ const UpdateChecker: React.FC = () => {
       await relaunch();
     } catch (error) {
       console.error("Failed to install update:", error);
+      toast.error(t("footer.updateFailed"));
     } finally {
       setIsInstalling(false);
       setDownloadProgress(0);

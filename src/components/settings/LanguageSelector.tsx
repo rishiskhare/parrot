@@ -4,7 +4,7 @@ import { SettingContainer } from "../ui/SettingContainer";
 import { Dropdown } from "../ui/Dropdown";
 import { ResetButton } from "../ui/ResetButton";
 import { useSettings } from "../../hooks/useSettings";
-import { LANGUAGES } from "../../lib/constants/languages";
+import { languageName } from "../../lib/utils/languageName";
 
 interface LanguageSelectorProps {
   /** The current model's languages; "auto" is always offered. */
@@ -14,17 +14,17 @@ interface LanguageSelectorProps {
 export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
   supportedLanguages,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { getSetting, updateSetting, resetSetting, isUpdating } = useSettings();
   const disabled = isUpdating("selected_language");
 
-  const options = LANGUAGES.filter(
-    (lang) => lang.value === "auto" || supportedLanguages.includes(lang.value),
-  ).map((lang) => ({
-    value: lang.value,
-    label:
-      lang.value === "auto" ? t("settings.general.language.auto") : lang.label,
-  }));
+  const options = [
+    { value: "auto", label: t("settings.general.language.auto") },
+    ...supportedLanguages.map((code) => ({
+      value: code,
+      label: languageName(code, i18n.language),
+    })),
+  ];
 
   return (
     <SettingContainer

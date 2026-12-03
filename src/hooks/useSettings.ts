@@ -15,7 +15,6 @@ interface UseSettingsReturn {
     value: Settings[K],
   ) => Promise<void>;
   resetSetting: (key: keyof Settings) => Promise<void>;
-  refreshSettings: () => Promise<void>;
   refreshOutputDevices: () => Promise<void>;
 
   // Binding-specific actions
@@ -43,7 +42,6 @@ export const useSettings = (): UseSettingsReturn => {
     outputDevices: store.outputDevices,
     updateSetting: store.updateSetting,
     resetSetting: store.resetSetting,
-    refreshSettings: store.refreshSettings,
     refreshOutputDevices: store.refreshOutputDevices,
     updateBinding: store.updateBinding,
     resetBinding: store.resetBinding,

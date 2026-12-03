@@ -98,19 +98,15 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
       const updatedKeyPressed = keyPressed.filter((k) => k !== key);
       if (updatedKeyPressed.length === 0 && recordedKeys.length > 0) {
         // Create the shortcut string from all recorded keys
-        // Sort keys so modifiers come first, then the main key
+        // Sort keys so modifiers come first, then the main key. These are
+        // the modifier names getKeyName produces.
         const modifiers = [
           "ctrl",
-          "control",
           "shift",
           "alt",
           "option",
-          "meta",
           "command",
-          "cmd",
           "super",
-          "win",
-          "windows",
         ];
         const sortedKeys = [...recordedKeys].sort((a, b) => {
           const aIsModifier = modifiers.includes(a.toLowerCase());

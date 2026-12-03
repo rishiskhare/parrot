@@ -3,23 +3,9 @@ import { useTranslation } from "react-i18next";
 import { Check, Download, Globe, Loader2, Trash2 } from "lucide-react";
 import type { ModelInfo } from "@/bindings";
 import { formatModelSize } from "../../lib/utils/format";
-import { LANGUAGES } from "../../lib/constants/languages";
+import { languageName } from "../../lib/utils/languageName";
 import Badge from "../ui/Badge";
 import { Button } from "../ui/Button";
-
-// Get display text for model's language support
-const getLanguageDisplayText = (
-  supportedLanguages: string[],
-  t: (key: string, options?: Record<string, unknown>) => string,
-): string => {
-  if (supportedLanguages.length === 1) {
-    const langCode = supportedLanguages[0];
-    const langName =
-      LANGUAGES.find((l) => l.value === langCode)?.label || langCode;
-    return t("modelSelector.capabilities.languageOnly", { language: langName });
-  }
-  return t("modelSelector.capabilities.multiLanguage");
-};
 
 export type ModelCardStatus =
   | "downloadable"
@@ -33,7 +19,6 @@ interface ModelCardProps {
   variant?: "default" | "featured";
   status?: ModelCardStatus;
   disabled?: boolean;
-  className?: string;
   onSelect: (modelId: string) => void;
   onDownload?: (modelId: string) => void;
   onDelete?: (modelId: string) => void;
@@ -48,7 +33,6 @@ const ModelCard: React.FC<ModelCardProps> = ({
   variant = "default",
   status = "downloadable",
   disabled = false,
-  className = "",
   onSelect,
   onDownload,
   onDelete,
@@ -57,8 +41,15 @@ const ModelCard: React.FC<ModelCardProps> = ({
   downloadSpeed,
   showRecommended = true,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isFeatured = variant === "featured";
+
+  const languageText =
+    model.supported_languages.length === 1
+      ? t("modelSelector.capabilities.languageOnly", {
+          language: languageName(model.supported_languages[0], i18n.language),
+        })
+      : t("modelSelector.capabilities.multiLanguage");
   const isClickable =
     status === "available" || status === "active" || status === "downloadable";
 
@@ -103,12 +94,7 @@ const ModelCard: React.FC<ModelCardProps> = ({
       }}
       role={isClickable ? "button" : undefined}
       tabIndex={isClickable ? 0 : undefined}
-      className={[
-        baseClasses,
-        getVariantClasses(),
-        getInteractiveClasses(),
-        className,
-      ]
+      className={[baseClasses, getVariantClasses(), getInteractiveClasses()]
         .filter(Boolean)
         .join(" ")}
     >
@@ -179,7 +165,7 @@ const ModelCard: React.FC<ModelCardProps> = ({
             }
           >
             <Globe className="w-3.5 h-3.5" />
-            <span>{getLanguageDisplayText(model.supported_languages, t)}</span>
+            <span>{languageText}</span>
           </div>
         )}
         {status === "downloadable" && (

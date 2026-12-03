@@ -89,26 +89,19 @@ const ModelSelector: React.FC = () => {
     // Auto-select model when download completes
     const downloadCompleteUnlisten = listen<string>(
       "model-download-complete",
-      (event) => {
+      async (event) => {
         const modelId = event.payload;
         // An update to an installed model (e.g. a newer file) doesn't change the selection.
         const wasInstalled = useModelStore
           .getState()
           .models.some((m) => m.id === modelId && m.is_downloaded);
         if (wasInstalled) return;
-        setTimeout(async () => {
-          try {
-            setPendingModelId(modelId);
-            setModelError(null);
-            setShowModelDropdown(false);
-            const success = await selectModel(modelId);
-            if (!success) {
-              setPendingModelId(null);
-            }
-          } catch {
-            // Ignore errors in auto-select
-          }
-        }, 500);
+        // The backend marks the model downloaded before sending this event,
+        // so it can be selected right away.
+        setPendingModelId(modelId);
+        setModelError(null);
+        setShowModelDropdown(false);
+        if (!(await selectModel(modelId))) setPendingModelId(null);
       },
     );
 
