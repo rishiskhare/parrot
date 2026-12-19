@@ -1,6 +1,5 @@
 use crate::ActionCoordinator;
 use log::{debug, warn};
-use signal_hook::consts::{SIGUSR1, SIGUSR2};
 use signal_hook::iterator::Signals;
 use std::thread;
 use tauri::{AppHandle, Manager};
@@ -15,16 +14,13 @@ fn press_speak(app: &AppHandle) {
     }
 }
 
+/// Toggles speech on each SIGUSR2. SIGUSR1 is not used because WebKitGTK's
+/// garbage collector sends it to its own process (see issue #19).
 pub fn setup_signal_handler(app_handle: AppHandle, mut signals: Signals) {
-    debug!("Signal handlers registered (SIGUSR1, SIGUSR2)");
+    debug!("Signal handler registered (SIGUSR2)");
     thread::spawn(move || {
-        for sig in signals.forever() {
-            let signal_name = match sig {
-                SIGUSR1 => "SIGUSR1",
-                SIGUSR2 => "SIGUSR2",
-                _ => continue,
-            };
-            debug!("Received {signal_name}");
+        for _ in signals.forever() {
+            debug!("Received SIGUSR2");
             press_speak(&app_handle);
         }
     });

@@ -22,7 +22,7 @@ use managers::history::HistoryManager;
 use managers::model::ModelManager;
 use managers::tts::TTSManager;
 #[cfg(unix)]
-use signal_hook::consts::{SIGUSR1, SIGUSR2};
+use signal_hook::consts::SIGUSR2;
 #[cfg(unix)]
 use signal_hook::iterator::Signals;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -187,7 +187,7 @@ fn initialize_core_logic(
     // This matches the pattern used for Enigo initialization.
 
     #[cfg(unix)]
-    let signals = Signals::new([SIGUSR1, SIGUSR2]).unwrap();
+    let signals = Signals::new([SIGUSR2]).unwrap();
     // Set up signal handlers for toggling speech playback
     #[cfg(unix)]
     signal_handle::setup_signal_handler(app_handle.clone(), signals);

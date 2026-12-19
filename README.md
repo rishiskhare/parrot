@@ -49,6 +49,8 @@ On Wayland, set up the shortcut in your desktop environment: bind a key to run t
 pkill -USR2 -n parrot
 ```
 
+Don't bind `pkill -USR1`. WebKitGTK, the web engine inside Parrot, uses that signal internally.
+
 <details>
 <summary>GNOME, KDE, Sway, and Hyprland examples</summary>
 
