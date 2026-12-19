@@ -10,7 +10,7 @@
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/rishiskhare/parrot/total)
 
-[Download](https://tryparrot.vercel.app/) · [Hear a sample](https://drive.google.com/file/d/10nEemc1hR_0yckWwOrvKcle3hOjsCx5n/view?usp=sharing)
+[Download](https://parrot.rishiskhare.com/) · [Hear a sample](https://drive.google.com/file/d/10nEemc1hR_0yckWwOrvKcle3hOjsCx5n/view?usp=sharing)
 
 </div>
 
@@ -26,7 +26,7 @@ Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexg
 
 ## Install
 
-Download Parrot from the [Parrot website](https://tryparrot.vercel.app/). On first launch, it downloads the speech model once. After that, it works offline.
+Download Parrot from the [Parrot website](https://parrot.rishiskhare.com/). On first launch, it downloads the speech model once. After that, it works offline.
 
 ### macOS
 
