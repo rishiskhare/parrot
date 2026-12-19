@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="parrot.webp" alt="Parrot" width="120" />
+<img src="Parrot-banner.png" alt="Select text, press Option+Space, and Parrot reads it aloud" width="100%" />
 
 # Parrot
 
@@ -10,7 +10,7 @@
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/rishiskhare/parrot/total)
 
-[Download](https://parrot.rishiskhare.com/) · [Hear a sample](https://drive.google.com/file/d/10nEemc1hR_0yckWwOrvKcle3hOjsCx5n/view?usp=sharing)
+[Download](https://parrot.rishiskhare.com/) · [Hear the voice](https://drive.google.com/file/d/10nEemc1hR_0yckWwOrvKcle3hOjsCx5n/view?usp=sharing)
 
 </div>
 
@@ -89,6 +89,12 @@ Parrot speaks English (US and UK), Spanish, French, Hindi, Italian, Japanese, Br
 | Chinese (Mandarin)     | Xiaobei, Xiaoni, Xiaoxiao, Xiaoyi                                          | Yunjian, Yunxi, Yunxia, Yunyang                            |
 
 </details>
+
+## FAQ
+
+**Doesn't my Mac already do this?**
+
+Sort of. macOS has Speak Selection (`Option+Esc`), but its voices sound robotic, especially over long passages. Parrot uses Kokoro, a neural voice model that sounds natural enough to listen to for an hour. It also works on Windows and Linux.
 
 ## Contributing
 
