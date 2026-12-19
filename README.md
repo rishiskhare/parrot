@@ -20,9 +20,9 @@
 2. Press `Option+Space` on macOS or `Ctrl+Space` on Windows and Linux.
 3. Parrot reads it aloud. Press the shortcut again to stop.
 
-You can change the shortcut, or turn on a pause/resume shortcut (`Option+P` on macOS, `Alt+P` on Windows), in **Settings → General**.
+To change the shortcut, go to **Settings → General**. There you can also turn on a pause/resume shortcut: `Option+P` on macOS, `Alt+P` on Windows and Linux.
 
-Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~200 MB model that runs on any modern CPU. Your text never leaves your device.
+Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~200 MB model that runs on your CPU. Your text never leaves your device.
 
 ## Install
 
@@ -41,9 +41,9 @@ The installer isn't code-signed yet, so Windows may stop it from running:
 
 ### Linux
 
-Requires glibc 2.38 or later (for example, Ubuntu 24.04 or Fedora 39 and later).
+Requires glibc 2.39 or later (for example, Ubuntu 24.04 or Fedora 40 and later).
 
-On Wayland, set up the shortcut in your desktop environment: bind a key to run this command, which starts or stops speaking.
+On Wayland, bind a key in your desktop environment's settings to run this command. It starts or stops speaking.
 
 ```sh
 pkill -USR2 -n parrot
@@ -64,14 +64,14 @@ Don't bind `pkill -USR1`. WebKitGTK, the web engine inside Parrot, uses that sig
 <details>
 <summary>Troubleshooting</summary>
 
-- The speaking overlay is off by default on Linux (Settings → Advanced → Show Overlay) because some compositors treat it as the active window and steal focus.
+- The speaking overlay is off by default on Linux, because some compositors make it the active window and it takes focus from your app. To turn it on, go to **Settings → Advanced → Show Overlay**.
 - If you see `error while loading shared libraries: libgtk-layer-shell.so.0`, install `libgtk-layer-shell0` (Ubuntu/Debian) or `gtk-layer-shell` (Fedora, Arch).
 
 </details>
 
 ## Languages and voices
 
-Parrot speaks English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese, and Mandarin Chinese, with 54 voices. It picks a voice for your system language automatically, or choose a language or voice in **Settings → General**.
+Parrot speaks English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese, and Mandarin Chinese, with 54 voices. Parrot picks a voice that matches your system language. To choose a different language or voice, go to **Settings → General**.
 
 <details>
 <summary>All voices</summary>
