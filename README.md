@@ -6,6 +6,8 @@
 
 **Select text in any app, press a shortcut, and hear it read aloud. Free, offline, and private.**
 
+AI voice inference, running on your computer.
+
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/rishiskhare/parrot/total)
@@ -22,7 +24,7 @@
 
 To change the shortcut, go to **Settings → General**. There you can also turn on a pause/resume shortcut: `Option+P` on macOS, `Alt+P` on Windows and Linux.
 
-Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~200 MB model that runs on your CPU. Your text never leaves your device.
+Parrot uses [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~200 MB open-weight model.
 
 ## Install
 
