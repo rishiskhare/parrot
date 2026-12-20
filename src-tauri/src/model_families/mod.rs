@@ -3,13 +3,62 @@
 //! To support a new kind of model, add a module implementing [`ModelFamily`]
 //! (loading into a [`SpeechEngine`]), add its [`EngineType`] variant, list it
 //! in [`FAMILIES`], and add its catalog entry to the model manager. Download,
-//! playback, history and the Models UI work unchanged.
+//! playback, history, the voice picker and the Models UI work unchanged.
 
 pub mod kokoro;
 
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+use specta::Type;
+
 use crate::managers::model::EngineType;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum VoiceGender {
+    Female,
+    Male,
+}
+
+/// A voice a model can speak with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct Voice {
+    /// What the engine and the settings call it.
+    pub id: String,
+    /// What the user sees.
+    pub name: String,
+    /// BCP 47 tag of the language it speaks, e.g. "en-US".
+    pub language: String,
+    pub gender: VoiceGender,
+}
+
+/// The saved voice if the model has it. Otherwise the model's first voice for
+/// `language`, matching the region first and then only the language, or else
+/// its first voice. `None` only for a model without voices.
+pub fn choose_voice<'a>(
+    voices: &'a [Voice],
+    saved: Option<&str>,
+    language: Option<&str>,
+) -> Option<&'a Voice> {
+    let saved = saved.map(str::trim).unwrap_or_default();
+    let language = language.map(str::trim).unwrap_or_default();
+    let find = |matches: &dyn Fn(&Voice) -> bool| voices.iter().find(|v| matches(v));
+
+    find(&|v| v.id.eq_ignore_ascii_case(saved))
+        .or_else(|| find(&|v| v.language.eq_ignore_ascii_case(language)))
+        .or_else(|| find(&|v| primary_language(&v.language) == primary_language(language)))
+        .or(voices.first())
+}
+
+/// The language of a BCP 47 tag without its region or script, e.g. "en-US" ->
+/// "en". Mandarin and Cantonese tags count as Chinese.
+pub fn primary_language(tag: &str) -> String {
+    let primary = tag.split(['-', '_']).next().unwrap_or_default();
+    match primary.to_ascii_lowercase().as_str() {
+        "cmn" | "yue" => "zh".to_string(),
+        other => other.to_string(),
+    }
+}
 
 /// Audio from one synthesis call: mono samples at `sample_rate` Hz.
 pub struct SynthesisResult {
@@ -19,13 +68,11 @@ pub struct SynthesisResult {
 
 /// A loaded model that can turn text into audio.
 pub trait SpeechEngine: Send {
-    fn list_voices(&self) -> Vec<String>;
+    /// The model's voices, each language's default before its other voices. The
+    /// first one is the model's default.
+    fn list_voices(&self) -> Vec<Voice>;
 
-    /// Voice used for warmup and when the configured voice is unavailable.
-    fn default_voice(&self) -> String {
-        self.list_voices().into_iter().next().unwrap_or_default()
-    }
-
+    /// Speaks `text` with the voice whose [`Voice::id`] is `voice`.
     fn synthesize(
         &mut self,
         text: &str,
@@ -66,5 +113,52 @@ mod tests {
             family_for(&EngineType::Kokoro).engine_type(),
             EngineType::Kokoro
         );
+    }
+
+    fn voice(id: &str, language: &str) -> Voice {
+        Voice {
+            id: id.to_string(),
+            name: id.to_string(),
+            language: language.to_string(),
+            gender: VoiceGender::Female,
+        }
+    }
+
+    #[test]
+    fn chooses_the_saved_voice_then_the_region_then_the_language() {
+        let voices = [
+            voice("harper", "en-US"),
+            voice("pippa", "en-GB"),
+            voice("siwis", "fr"),
+        ];
+        let chosen = |saved, language| choose_voice(&voices, saved, language).unwrap().id.as_str();
+
+        assert_eq!(chosen(Some("siwis"), Some("en-GB")), "siwis");
+        assert_eq!(chosen(Some(" Pippa "), Some("fr")), "pippa");
+        assert_eq!(chosen(None, Some("en-GB")), "pippa");
+        assert_eq!(chosen(None, Some("en-AU")), "harper");
+        assert_eq!(chosen(None, Some("fr-CA")), "siwis");
+    }
+
+    #[test]
+    fn falls_back_to_the_models_first_voice() {
+        let voices = [voice("harper", "en-US"), voice("pippa", "en-GB")];
+        let chosen = |saved, language| choose_voice(&voices, saved, language).unwrap().id.as_str();
+
+        assert_eq!(chosen(None, Some("de")), "harper");
+        assert_eq!(chosen(None, None), "harper");
+        assert_eq!(chosen(Some(""), Some("")), "harper");
+        // Saved for another model.
+        assert_eq!(chosen(Some("af_heart"), Some("en-GB")), "pippa");
+        assert_eq!(choose_voice(&[], Some("harper"), Some("en")), None);
+    }
+
+    #[test]
+    fn primary_language_drops_region_and_script() {
+        assert_eq!(primary_language("en-US"), "en");
+        assert_eq!(primary_language("pt_BR"), "pt");
+        assert_eq!(primary_language("zh-Hant"), "zh");
+        assert_eq!(primary_language("yue"), "zh");
+        assert_eq!(primary_language("cmn-Hans"), "zh");
     }
 }

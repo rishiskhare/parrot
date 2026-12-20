@@ -67,9 +67,9 @@
     "howToUseStep2": "Press <shortcut /> to read aloud",
     "modelSettings": {
       "title": "{{model}} Settings",
-      "kokoroVoice": {
+      "voice": {
         "title": "Voice",
-        "description": "Select which Kokoro voice to use. Auto follows the language setting.",
+        "description": "Select which voice to use. Auto follows the language setting.",
         "auto": "Auto (By Language)"
       }
     },

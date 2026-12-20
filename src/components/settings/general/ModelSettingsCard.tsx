@@ -2,7 +2,7 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { SettingsGroup } from "../../ui/SettingsGroup";
 import { LanguageSelector } from "../LanguageSelector";
-import { KokoroVoiceSelector } from "../KokoroVoiceSelector";
+import { VoiceSelector } from "../VoiceSelector";
 import { useModelStore } from "../../../stores/modelStore";
 
 export const ModelSettingsCard: React.FC = () => {
@@ -11,8 +11,7 @@ export const ModelSettingsCard: React.FC = () => {
 
   const currentModelInfo = models.find((m) => m.id === currentModel);
 
-  // Language and voice settings exist only for Kokoro models.
-  if (currentModelInfo?.engine_type !== "Kokoro") {
+  if (!currentModelInfo) {
     return null;
   }
 
@@ -22,10 +21,12 @@ export const ModelSettingsCard: React.FC = () => {
         model: currentModelInfo.name,
       })}
     >
-      <LanguageSelector
-        supportedLanguages={currentModelInfo.supported_languages}
-      />
-      <KokoroVoiceSelector />
+      {currentModelInfo.supported_languages.length > 1 && (
+        <LanguageSelector
+          supportedLanguages={currentModelInfo.supported_languages}
+        />
+      )}
+      <VoiceSelector key={currentModelInfo.id} />
     </SettingsGroup>
   );
 };

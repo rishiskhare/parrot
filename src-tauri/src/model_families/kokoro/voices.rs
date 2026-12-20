@@ -4,6 +4,44 @@ use std::io::Read;
 use std::path::Path;
 
 use super::model::KokoroError;
+use super::phonemizer::voice_lang;
+use crate::model_families::{Voice, VoiceGender};
+
+/// Defaults of American and British English. Every other language defaults to
+/// its first voice in alphabetical order.
+const DEFAULT_VOICES: [&str; 2] = ["af_heart", "bm_lewis"];
+
+/// Describes Kokoro's voices, named `<language><gender>_<name>` such as
+/// "af_heart". They are grouped by language, American English first, with each
+/// language's default first in its group.
+pub fn describe_voices(mut ids: Vec<&str>) -> Vec<Voice> {
+    ids.sort_unstable_by_key(|id| (id.chars().next(), !DEFAULT_VOICES.contains(id), *id));
+    ids.into_iter().map(describe_voice).collect()
+}
+
+fn describe_voice(id: &str) -> Voice {
+    let name = id.split_once('_').map_or(id, |(_, name)| name);
+    let mut letters = name.chars();
+    let name = letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    });
+    Voice {
+        id: id.to_string(),
+        name,
+        language: match voice_lang(id) {
+            "en-us" => "en-US",
+            "en-gb" => "en-GB",
+            "pt-br" => "pt-BR",
+            "cmn" => "zh",
+            language => language,
+        }
+        .to_string(),
+        gender: match id.chars().nth(1) {
+            Some('m') => VoiceGender::Male,
+            _ => VoiceGender::Female,
+        },
+    }
+}
 
 /// Storage for all loaded voice style vectors.
 ///
@@ -143,4 +181,109 @@ fn parse_npy(data: &[u8], name: &str) -> Result<Vec<[f32; 256]>, KokoroError> {
     }
 
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::managers::model::kokoro_languages;
+    use crate::model_families::choose_voice;
+
+    /// Every voice in voices-v1.0.bin.
+    const VOICE_PACK: &str = "af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole \
+        af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael \
+        am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable \
+        bm_george bm_lewis ef_dora em_alex em_santa ff_siwis hf_alpha hf_beta hm_omega hm_psi \
+        if_sara im_nicola jf_alpha jf_gongitsune jf_nezumi jf_tebukuro jm_kumo pf_dora pm_alex \
+        pm_santa zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi zm_yunxia \
+        zm_yunyang";
+
+    fn voice_pack() -> Vec<Voice> {
+        describe_voices(VOICE_PACK.split_whitespace().collect())
+    }
+
+    #[test]
+    fn describes_voices_from_their_names() {
+        let describe = |id| {
+            let voice = describe_voice(id);
+            (voice.name, voice.language, voice.gender)
+        };
+        let expected =
+            |name: &str, language: &str, gender| (name.to_string(), language.to_string(), gender);
+
+        assert_eq!(
+            describe("af_heart"),
+            expected("Heart", "en-US", VoiceGender::Female)
+        );
+        assert_eq!(
+            describe("bm_lewis"),
+            expected("Lewis", "en-GB", VoiceGender::Male)
+        );
+        assert_eq!(
+            describe("pf_dora"),
+            expected("Dora", "pt-BR", VoiceGender::Female)
+        );
+        assert_eq!(
+            describe("zm_yunxi"),
+            expected("Yunxi", "zh", VoiceGender::Male)
+        );
+    }
+
+    #[test]
+    fn auto_picks_the_default_voice_of_each_language() {
+        let voices = voice_pack();
+        let auto = |language: &str| {
+            choose_voice(&voices, None, Some(language))
+                .unwrap()
+                .id
+                .clone()
+        };
+
+        let defaults = [
+            ("en", "af_heart"),
+            ("en-gb", "bm_lewis"),
+            ("es", "ef_dora"),
+            ("fr", "ff_siwis"),
+            ("hi", "hf_alpha"),
+            ("it", "if_sara"),
+            ("ja", "jf_alpha"),
+            ("pt", "pf_dora"),
+            ("zh-Hans", "zf_xiaobei"),
+            ("zh-Hant", "zf_xiaobei"),
+            ("yue", "zf_xiaobei"),
+        ];
+        assert_eq!(
+            defaults.map(|(language, _)| language).to_vec(),
+            kokoro_languages()
+        );
+        // Other tags the system can report.
+        let system = [
+            ("en-US", "af_heart"),
+            ("en-GB", "bm_lewis"),
+            ("en-AU", "af_heart"),
+            ("es-AR", "ef_dora"),
+            ("fr-CA", "ff_siwis"),
+            ("pt-PT", "pf_dora"),
+            ("zh-CN", "zf_xiaobei"),
+            ("de-DE", "af_heart"),
+        ];
+        for (language, voice) in defaults.into_iter().chain(system) {
+            assert_eq!(auto(language), voice, "{language}");
+        }
+    }
+
+    #[test]
+    fn a_missing_default_falls_back_within_its_language() {
+        let voices = describe_voices(vec!["bf_alice", "af_bella", "af_alloy"]);
+        let auto = |language| {
+            choose_voice(&voices, None, Some(language))
+                .unwrap()
+                .id
+                .as_str()
+        };
+
+        assert_eq!(auto("en-US"), "af_alloy");
+        assert_eq!(auto("en-GB"), "bf_alice");
+        assert_eq!(auto("de"), "af_alloy");
+    }
 }

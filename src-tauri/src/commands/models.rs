@@ -1,5 +1,6 @@
 use crate::managers::model::{ModelInfo, ModelManager};
 use crate::managers::tts::TTSManager;
+use crate::model_families::Voice;
 use crate::settings::{get_settings, write_settings};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -14,9 +15,7 @@ pub async fn get_available_models(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_kokoro_voices(
-    tts_manager: State<'_, Arc<TTSManager>>,
-) -> Result<Vec<String>, String> {
+pub async fn get_voices(tts_manager: State<'_, Arc<TTSManager>>) -> Result<Vec<Voice>, String> {
     tts_manager
         .get_available_voices()
         .map_err(|e| e.to_string())

@@ -2,7 +2,8 @@ use std::path::Path;
 
 use super::model::{KokoroError, KokoroModel, SAMPLE_RATE};
 use super::phonemizer::EspeakConfig;
-use crate::model_families::{SpeechEngine, SynthesisResult};
+use super::voices::describe_voices;
+use crate::model_families::{SpeechEngine, SynthesisResult, Voice};
 
 /// A loaded Kokoro model, ready to synthesize.
 pub struct KokoroEngine {
@@ -20,16 +21,8 @@ impl KokoroEngine {
 }
 
 impl SpeechEngine for KokoroEngine {
-    fn list_voices(&self) -> Vec<String> {
-        self.model
-            .list_voices()
-            .into_iter()
-            .map(String::from)
-            .collect()
-    }
-
-    fn default_voice(&self) -> String {
-        "af_heart".to_string()
+    fn list_voices(&self) -> Vec<Voice> {
+        describe_voices(self.model.list_voices())
     }
 
     fn synthesize(

@@ -320,7 +320,7 @@ pub fn run() {
         commands::initialize_enigo,
         commands::initialize_shortcuts,
         commands::models::get_available_models,
-        commands::models::get_kokoro_voices,
+        commands::models::get_voices,
         commands::models::download_model,
         commands::models::delete_model,
         commands::models::cancel_download,

@@ -1,5 +1,6 @@
-use crate::model_families::kokoro::phonemizer::voice_lang;
-use crate::model_families::{self, LoadContext, SpeechEngine};
+use crate::model_families::{
+    self, choose_voice, primary_language, LoadContext, SpeechEngine, Voice,
+};
 use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, HostTrait};
 use log::{debug, error, info};
@@ -339,9 +340,10 @@ impl TTSManager {
                         espeak_data: espeak_ng_data_path.clone(),
                     })?;
                     info!("Warming up {} pipeline...", model_info.name);
-                    let warmup_voice = loaded.default_voice();
-                    let _ = loaded.synthesize("Hello.", &warmup_voice, 1.0);
-                    let voices = normalized_voices(loaded.list_voices());
+                    let voices = loaded.list_voices();
+                    if let Some(voice) = voices.first() {
+                        let _ = loaded.synthesize("Hello.", &voice.id, 1.0);
+                    }
                     Ok((loaded, voices))
                 })
                 .unwrap_or_else(|EnginePanicked| Err("the speech engine crashed".to_string()))
@@ -355,7 +357,7 @@ impl TTSManager {
                 })
             };
 
-            let install = |model_id: &str, outcome: Result<(TtsEngine, Vec<String>), String>| {
+            let install = |model_id: &str, outcome: Result<(TtsEngine, Vec<Voice>), String>| {
                 let (loaded, voices) = outcome?;
                 lock_slot(&engine).load(loaded, voices);
                 *loaded_model_id.lock().unwrap() = Some(model_id.to_string());
@@ -394,9 +396,9 @@ impl TTSManager {
         engine_is_loaded(&self.engine)
     }
 
-    /// Returns all available Kokoro voices in sorted order.
+    /// Returns the selected model's voices.
     /// Triggers loading when needed and waits for the load cycle to finish.
-    pub fn get_available_voices(&self) -> Result<Vec<String>> {
+    pub fn get_available_voices(&self) -> Result<Vec<Voice>> {
         if !self.is_model_loaded() {
             self.initiate_model_load();
             self.wait_for_pending_model_load()?;
@@ -404,14 +406,14 @@ impl TTSManager {
 
         if !engine_is_loaded(&self.engine) {
             return Err(anyhow!(
-                "Kokoro model is not loaded. Install model files and try again."
+                "The speech model is not loaded. Install model files and try again."
             ));
         }
 
         let voices = loaded_voices(&self.engine);
 
         if voices.is_empty() {
-            return Err(anyhow!("No Kokoro voices were found in the loaded model."));
+            return Err(anyhow!("The speech model has no voices."));
         }
 
         Ok(voices)
@@ -541,15 +543,17 @@ impl TTSManager {
             } else {
                 Some(tts_settings.selected_language.clone())
             };
-            let selected_voice_override = tts_settings.selected_kokoro_voice.as_deref();
             let available_voices = loaded_voices(&engine);
-            let selected_voice = select_kokoro_voice_for_text(
-                resolved_language.as_deref(),
-                selected_voice_override,
+            let Some(voice) = choose_voice(
                 &available_voices,
-            );
+                tts_settings.selected_kokoro_voice.as_deref(),
+                resolved_language.as_deref(),
+            ) else {
+                fail("The speech model has no voices.");
+                return;
+            };
 
-            let chunks = split_for_playback(&normalized_text, sentence_language(&selected_voice));
+            let chunks = split_for_playback(&normalized_text, &primary_language(&voice.language));
             if chunks.is_empty() {
                 fail("No readable text found for TTS.");
                 return;
@@ -586,7 +590,7 @@ impl TTSManager {
             };
 
             if !engine_is_loaded(&engine) {
-                fail("Kokoro model is not loaded. Install model files and try again.");
+                fail("The speech model is not loaded. Install model files and try again.");
                 return;
             }
 
@@ -599,7 +603,7 @@ impl TTSManager {
             let mut total_audio_seconds = 0.0_f32;
             debug!(
                 "TTS split into {} chunks ({} chars) (voice={})",
-                total_chunks, total_chars, selected_voice
+                total_chunks, total_chars, voice.id
             );
 
             let mut collected_samples: Vec<f32> = Vec::new();
@@ -621,7 +625,7 @@ impl TTSManager {
                 // Take the engine out of its slot so the mutex is released
                 // during the (potentially long) synthesize() call. The slot
                 // still reports the model as loaded while it is in use.
-                let (kokoro_engine, load_epoch) = match take_engine_for_active_request(
+                let (speech_engine, load_epoch) = match take_engine_for_active_request(
                     &engine,
                     &generation,
                     &active_request,
@@ -633,13 +637,13 @@ impl TTSManager {
                         return;
                     }
                     TakeEngine::Unloaded => {
-                        fail("Kokoro model was unloaded during speech. Try again.");
+                        fail("The speech model was unloaded during speech. Try again.");
                         return;
                     }
                 };
 
                 if !request_is_active(&generation, &active_request, request_id) {
-                    lock_slot(&engine).give_back(kokoro_engine, load_epoch);
+                    lock_slot(&engine).give_back(speech_engine, load_epoch);
                     abandon();
                     return;
                 }
@@ -647,15 +651,15 @@ impl TTSManager {
                 // Synthesize WITHOUT holding the mutex lock. The closure owns the
                 // engine, so a panic drops it instead of leaving it half-updated.
                 let synth_outcome = catch_engine_panic(|| {
-                    let mut kokoro_engine = kokoro_engine;
-                    let result = kokoro_engine.synthesize(chunk, &selected_voice, tts_speed);
-                    (kokoro_engine, result)
+                    let mut speech_engine = speech_engine;
+                    let result = speech_engine.synthesize(chunk, &voice.id, tts_speed);
+                    (speech_engine, result)
                 });
                 let synth_result = match synth_outcome {
-                    Ok((kokoro_engine, result)) => {
+                    Ok((speech_engine, result)) => {
                         // Put the engine back, unless the model was unloaded or
                         // reloaded meanwhile; then this stale engine is dropped.
-                        lock_slot(&engine).give_back(kokoro_engine, load_epoch);
+                        lock_slot(&engine).give_back(speech_engine, load_epoch);
                         result.map_err(|e| format!("TTS synthesis failed: {}", e))
                     }
                     Err(EnginePanicked) => {
@@ -871,7 +875,7 @@ impl TTSManager {
             let now = Instant::now();
             if now >= deadline {
                 return Err(anyhow!(
-                    "Timed out while waiting for Kokoro model loading to finish."
+                    "Timed out while waiting for the speech model to load."
                 ));
             }
 
@@ -884,7 +888,7 @@ impl TTSManager {
 
             if wait_result.timed_out() && *loading {
                 return Err(anyhow!(
-                    "Timed out while waiting for Kokoro model loading to finish."
+                    "Timed out while waiting for the speech model to load."
                 ));
             }
         }
@@ -1043,7 +1047,7 @@ enum SlotState<E> {
 struct EngineSlot<E> {
     state: SlotState<E>,
     epoch: u64,
-    voices: Vec<String>,
+    voices: Vec<Voice>,
 }
 
 impl<E> EngineSlot<E> {
@@ -1059,7 +1063,7 @@ impl<E> EngineSlot<E> {
         !matches!(self.state, SlotState::Unloaded)
     }
 
-    fn load(&mut self, engine: E, voices: Vec<String>) {
+    fn load(&mut self, engine: E, voices: Vec<Voice>) {
         self.epoch += 1;
         self.state = SlotState::Ready(engine);
         self.voices = voices;
@@ -1127,16 +1131,8 @@ fn engine_is_loaded<E>(slot: &Mutex<EngineSlot<E>>) -> bool {
 }
 
 /// Voices of the loaded model, also while a request is synthesizing.
-fn loaded_voices<E>(slot: &Mutex<EngineSlot<E>>) -> Vec<String> {
+fn loaded_voices<E>(slot: &Mutex<EngineSlot<E>>) -> Vec<Voice> {
     lock_slot(slot).voices.clone()
-}
-
-/// Sorted, deduplicated voice names without blanks.
-fn normalized_voices(mut voices: Vec<String>) -> Vec<String> {
-    voices.sort_unstable();
-    voices.dedup();
-    voices.retain(|voice| !voice.trim().is_empty());
-    voices
 }
 
 fn request_is_active(
@@ -1225,109 +1221,6 @@ fn clear_active_request_if_owned(active_request: &Arc<AtomicU64>, request_id: u6
     let _ = active_request.compare_exchange(request_id, 0, Ordering::SeqCst, Ordering::SeqCst);
 }
 
-fn select_kokoro_voice_for_text(
-    language_hint: Option<&str>,
-    selected_voice_override: Option<&str>,
-    available_voices: &[String],
-) -> String {
-    if let Some(preferred_voice) =
-        resolve_preferred_voice_selection(selected_voice_override, available_voices)
-    {
-        return preferred_voice;
-    }
-
-    let preferred_language = normalize_kokoro_language_code(language_hint).unwrap_or("en-us");
-
-    select_voice_for_language(preferred_language, available_voices)
-}
-
-fn resolve_preferred_voice_selection(
-    preferred_voice: Option<&str>,
-    available_voices: &[String],
-) -> Option<String> {
-    let preferred = preferred_voice?.trim();
-    if preferred.is_empty() {
-        return None;
-    }
-
-    available_voices
-        .iter()
-        .find(|voice| voice.eq_ignore_ascii_case(preferred))
-        .cloned()
-}
-
-/// The first voice for `language`, else the first English voice, else the
-/// first voice. `available_voices` is sorted and de-duplicated.
-fn select_voice_for_language(language: &str, available_voices: &[String]) -> String {
-    voice_prefixes_for_language(language)
-        .iter()
-        .chain(voice_prefixes_for_language("en-us"))
-        .find_map(|prefix| available_voices.iter().find(|v| v.starts_with(prefix)))
-        .or(available_voices.first())
-        .cloned()
-        .unwrap_or_else(|| "af_heart".to_string())
-}
-
-/// Voice name prefixes to try for `language`, in order: the default voice
-/// where there is one, then any voice for the language in alphabetical order.
-fn voice_prefixes_for_language(language: &str) -> &'static [&'static str] {
-    match language {
-        "en-gb" => &["bm_lewis", "bf_", "bm_"],
-        "es" => &["ef_", "em_"],
-        "fr" => &["ff_"],
-        "hi" => &["hf_", "hm_"],
-        "it" => &["if_", "im_"],
-        "ja" => &["jf_", "jm_"],
-        "pt-br" => &["pf_", "pm_"],
-        "cmn" => &["zf_", "zm_"],
-        _ => &["af_heart", "af_", "am_"],
-    }
-}
-
-fn normalize_kokoro_language_code(language: Option<&str>) -> Option<&'static str> {
-    let raw = language?.trim();
-    if raw.is_empty() {
-        return None;
-    }
-
-    let normalized = raw.to_ascii_lowercase().replace('_', "-");
-    let base = normalized.split('-').next().unwrap_or_default();
-
-    if matches!(normalized.as_str(), "en-gb" | "en-uk") {
-        return Some("en-gb");
-    }
-    if matches!(
-        normalized.as_str(),
-        "zh-hans"
-            | "zh-hant"
-            | "zh-cn"
-            | "zh-tw"
-            | "zh-hk"
-            | "cmn"
-            | "cmn-hans"
-            | "cmn-hant"
-            | "yue"
-            | "yue-hk"
-    ) {
-        return Some("cmn");
-    }
-    if normalized == "pt-br" {
-        return Some("pt-br");
-    }
-
-    match base {
-        "en" => Some("en-us"),
-        "es" => Some("es"),
-        "fr" => Some("fr"),
-        "hi" => Some("hi"),
-        "it" => Some("it"),
-        "ja" | "jp" => Some("ja"),
-        "pt" => Some("pt-br"),
-        "zh" => Some("cmn"),
-        _ => None,
-    }
-}
-
 fn clear_sink_if_owned_by_request(current_sink: &Arc<Mutex<Option<ActiveSink>>>, request_id: u64) {
     if let Ok(mut sink_guard) = current_sink.lock() {
         let is_owned = sink_guard
@@ -1388,16 +1281,6 @@ fn open_output_stream(app_handle: &AppHandle) -> std::result::Result<MixerDevice
 
 /// Longest first chunk. About 1 s of synthesis on an M1 Max with the uint8 model.
 const FIRST_CHUNK_MAX_CHARS: usize = 80;
-
-/// sentencex language code for a voice, e.g. "af_heart" -> "en", "zf_xiaobei" -> "zh".
-fn sentence_language(voice: &str) -> &'static str {
-    match voice_lang(voice) {
-        "en-us" | "en-gb" => "en",
-        "pt-br" => "pt",
-        "cmn" => "zh",
-        lang => lang,
-    }
-}
 
 /// Splits text into sentences to synthesize one at a time, as kokoro.js does.
 /// A chunk may be at most as long as the text queued before it (or
@@ -1469,11 +1352,10 @@ const OVERLAY_TICK: Duration = Duration::from_millis(50);
 mod tests {
     use super::{
         caption_pages, catch_engine_panic, engine_is_loaded, load_selected, loaded_voices,
-        normalize_kokoro_language_code, request_is_active, select_kokoro_voice_for_text,
-        select_voice_for_language, sentence_language, split_for_playback,
-        take_engine_for_active_request, EnginePanicked, EngineSlot, LoadingGuard, TakeEngine,
-        CAPTION_MAX_CHARS, FIRST_CHUNK_MAX_CHARS,
+        request_is_active, split_for_playback, take_engine_for_active_request, EnginePanicked,
+        EngineSlot, LoadingGuard, TakeEngine, CAPTION_MAX_CHARS, FIRST_CHUNK_MAX_CHARS,
     };
+    use crate::model_families::{Voice, VoiceGender};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
     use std::thread;
@@ -1571,16 +1453,6 @@ mod tests {
         assert!(split_for_playback("   \n\t ", "en").is_empty());
     }
 
-    #[test]
-    fn maps_voices_to_sentence_languages() {
-        assert_eq!(sentence_language("af_heart"), "en");
-        assert_eq!(sentence_language("bf_emma"), "en");
-        assert_eq!(sentence_language("pf_dora"), "pt");
-        assert_eq!(sentence_language("zf_xiaobei"), "zh");
-        assert_eq!(sentence_language("jf_alpha"), "ja");
-        assert_eq!(sentence_language("hf_alpha"), "hi");
-    }
-
     /// Models the single-engine pipeline: chunks are synthesized one after
     /// another while earlier ones play, audio length is proportional to chunk
     /// length, and synthesis takes `rtf` times the audio length. Returns total
@@ -1639,118 +1511,6 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
     }
 
     #[test]
-    fn selects_french_voice_when_available() {
-        let voices = vec![
-            "af_heart".to_string(),
-            "ff_siwis".to_string(),
-            "bf_emma".to_string(),
-        ];
-        let selected = select_kokoro_voice_for_text(Some("fr"), None, &voices);
-        assert_eq!(selected, "ff_siwis");
-    }
-
-    #[test]
-    fn normalizes_all_kokoro_supported_languages() {
-        assert_eq!(normalize_kokoro_language_code(Some("en-US")), Some("en-us"));
-        assert_eq!(normalize_kokoro_language_code(Some("en-GB")), Some("en-gb"));
-        assert_eq!(normalize_kokoro_language_code(Some("es-AR")), Some("es"));
-        assert_eq!(normalize_kokoro_language_code(Some("fr-CA")), Some("fr"));
-        assert_eq!(normalize_kokoro_language_code(Some("hi-IN")), Some("hi"));
-        assert_eq!(normalize_kokoro_language_code(Some("it-IT")), Some("it"));
-        assert_eq!(normalize_kokoro_language_code(Some("ja-JP")), Some("ja"));
-        assert_eq!(normalize_kokoro_language_code(Some("pt-PT")), Some("pt-br"));
-        assert_eq!(normalize_kokoro_language_code(Some("zh-Hant")), Some("cmn"));
-        assert_eq!(normalize_kokoro_language_code(Some("zh-CN")), Some("cmn"));
-        assert_eq!(normalize_kokoro_language_code(Some("yue")), Some("cmn"));
-        assert_eq!(normalize_kokoro_language_code(Some("cmn")), Some("cmn"));
-    }
-
-    #[test]
-    fn selects_voice_for_each_supported_kokoro_language() {
-        let voices = vec![
-            "af_heart".to_string(),
-            "bf_emma".to_string(),
-            "ef_dora".to_string(),
-            "ff_siwis".to_string(),
-            "hf_beta".to_string(),
-            "if_alpha".to_string(),
-            "jf_alpha".to_string(),
-            "pf_dora".to_string(),
-            "zf_xiaobei".to_string(),
-        ];
-
-        assert!(select_voice_for_language("en-us", &voices).starts_with("af_"));
-        assert!(select_voice_for_language("en-gb", &voices).starts_with("bf_"));
-        assert!(select_voice_for_language("es", &voices).starts_with("ef_"));
-        assert!(select_voice_for_language("fr", &voices).starts_with("ff_"));
-        assert!(select_voice_for_language("hi", &voices).starts_with("hf_"));
-        assert!(select_voice_for_language("it", &voices).starts_with("if_"));
-        assert!(select_voice_for_language("ja", &voices).starts_with("jf_"));
-        assert!(select_voice_for_language("pt-br", &voices).starts_with("pf_"));
-        assert!(select_voice_for_language("cmn", &voices).starts_with("zf_"));
-    }
-
-    #[test]
-    fn english_defaults_to_heart_and_lewis() {
-        // Sorted like the real voice pack, where alloy and alice sort first.
-        let voices: Vec<String> = [
-            "af_alloy",
-            "af_bella",
-            "af_heart",
-            "am_adam",
-            "bf_alice",
-            "bf_emma",
-            "bm_daniel",
-            "bm_lewis",
-        ]
-        .map(String::from)
-        .to_vec();
-
-        assert_eq!(
-            select_kokoro_voice_for_text(Some("en-US"), None, &voices),
-            "af_heart"
-        );
-        assert_eq!(
-            select_kokoro_voice_for_text(Some("en-GB"), None, &voices),
-            "bm_lewis"
-        );
-        // Languages without a voice fall back to the English default.
-        assert_eq!(
-            select_kokoro_voice_for_text(Some("de"), None, &voices),
-            "af_heart"
-        );
-    }
-
-    #[test]
-    fn falls_back_to_the_first_voice_when_the_default_is_missing() {
-        let voices: Vec<String> = ["af_alloy", "af_bella", "bf_alice"]
-            .map(String::from)
-            .to_vec();
-
-        assert_eq!(select_voice_for_language("en-us", &voices), "af_alloy");
-        assert_eq!(select_voice_for_language("en-gb", &voices), "bf_alice");
-    }
-
-    #[test]
-    fn selected_voice_override_has_priority() {
-        let voices = vec![
-            "af_heart".to_string(),
-            "ff_siwis".to_string(),
-            "jf_alpha".to_string(),
-        ];
-
-        let selected = select_kokoro_voice_for_text(Some("fr"), Some("jf_alpha"), &voices);
-        assert_eq!(selected, "jf_alpha");
-    }
-
-    #[test]
-    fn selected_voice_override_falls_back_when_unavailable() {
-        let voices = vec!["af_heart".to_string(), "ff_siwis".to_string()];
-        let selected = select_kokoro_voice_for_text(Some("fr"), Some("jf_alpha"), &voices);
-        assert_eq!(selected, "ff_siwis");
-    }
-
-    #[test]
     fn request_active_check_requires_matching_generation_and_request() {
         let generation = Arc::new(AtomicU64::new(11));
         let active_request = Arc::new(AtomicU64::new(11));
@@ -1764,10 +1524,19 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         assert!(!request_is_active(&generation, &active_request, 11));
     }
 
+    fn stand_in_voice() -> Voice {
+        Voice {
+            id: "af_heart".to_string(),
+            name: "Heart".to_string(),
+            language: "en-US".to_string(),
+            gender: VoiceGender::Female,
+        }
+    }
+
     /// A slot with a loaded stand-in engine and one voice.
     fn loaded_slot(engine: &'static str) -> EngineSlot<&'static str> {
         let mut slot = EngineSlot::new();
-        slot.load(engine, vec!["af_heart".to_string()]);
+        slot.load(engine, vec![stand_in_voice()]);
         slot
     }
 
@@ -1866,7 +1635,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         let _in_use = slot.lock().unwrap().take().expect("engine should be free");
 
         assert!(engine_is_loaded(&slot));
-        assert_eq!(loaded_voices(&slot), vec!["af_heart".to_string()]);
+        assert_eq!(loaded_voices(&slot), vec![stand_in_voice()]);
     }
 
     #[test]
@@ -1891,7 +1660,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         let (old, old_epoch) = slot.take().expect("old engine should be free");
 
         slot.unload();
-        slot.load("new", vec!["af_heart".to_string()]);
+        slot.load("new", vec![stand_in_voice()]);
         // A new request takes the new engine before the old one comes back.
         let (new, new_epoch) = slot.take().expect("new engine should be free");
 
@@ -2106,7 +1875,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         assert!(slot.unload_lost_engine(epoch));
         assert!(!slot.is_loaded());
 
-        slot.load("new", vec!["af_heart".to_string()]);
+        slot.load("new", vec![stand_in_voice()]);
         assert!(matches!(slot.take(), Some(("new", _))));
     }
 
@@ -2115,7 +1884,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         let mut slot = loaded_slot("old");
         let (_lost, old_epoch) = slot.take().expect("old engine should be free");
         slot.unload();
-        slot.load("new", vec!["af_heart".to_string()]);
+        slot.load("new", vec![stand_in_voice()]);
         let (new, new_epoch) = slot.take().expect("new engine should be free");
 
         assert!(!slot.unload_lost_engine(old_epoch));

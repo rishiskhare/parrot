@@ -216,9 +216,9 @@ async getAvailableModels() : Promise<Result<ModelInfo[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getKokoroVoices() : Promise<Result<string[], string>> {
+async getVoices() : Promise<Result<Voice[], string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_kokoro_voices") };
+    return { status: "ok", data: await TAURI_INVOKE("get_voices") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -411,6 +411,23 @@ components: ModelComponent[] }
 export type ModelUnloadTimeout = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1" | "sec_5"
 export type OverlayPosition = "none" | "bottom"
 export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
+/**
+ * A voice a model can speak with.
+ */
+export type Voice = { 
+/**
+ * What the engine and the settings call it.
+ */
+id: string; 
+/**
+ * What the user sees.
+ */
+name: string; 
+/**
+ * BCP 47 tag of the language it speaks, e.g. "en-US".
+ */
+language: string; gender: VoiceGender }
+export type VoiceGender = "Female" | "Male"
 
 /** tauri-specta globals **/
 
