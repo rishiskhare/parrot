@@ -26,7 +26,7 @@ export const ModelSettingsCard: React.FC = () => {
           supportedLanguages={currentModelInfo.supported_languages}
         />
       )}
-      <VoiceSelector key={currentModelInfo.id} />
+      <VoiceSelector key={currentModelInfo.id} modelId={currentModelInfo.id} />
     </SettingsGroup>
   );
 };

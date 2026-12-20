@@ -270,11 +270,12 @@ pub fn change_selected_language_setting(app: AppHandle, language: String) -> Res
 
 #[tauri::command]
 #[specta::specta]
-pub fn change_kokoro_voice_setting(app: AppHandle, voice: Option<String>) -> Result<(), String> {
+pub fn change_selected_voices_setting(
+    app: AppHandle,
+    voices: HashMap<String, String>,
+) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
-    settings.selected_kokoro_voice = voice
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+    settings.selected_voices = voices;
     settings::write_settings(&app, settings);
     Ok(())
 }

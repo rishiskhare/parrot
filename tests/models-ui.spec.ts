@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { mockTauri, invokeCalls } from "./tauri-mock";
+import { defaultSettings, mockTauri, invokeCalls } from "./tauri-mock";
 
 const model = (overrides: Record<string, unknown>) => ({
   description: "",
@@ -101,9 +101,48 @@ test.describe("Model settings", () => {
     await expect
       .poll(() => invokeCalls(page))
       .toContainEqual({
-        cmd: "change_kokoro_voice_setting",
-        args: { voice: "bm_lewis" },
+        cmd: "change_selected_voices_setting",
+        args: { voices: { kokoro: "bm_lewis" } },
       });
+  });
+
+  test("changes one model's voice and keeps the other's", async ({ page }) => {
+    await mockTauri(page, {
+      get_app_settings: {
+        ...defaultSettings,
+        selected_voices: { kokoro: "af_heart", english: "v1" },
+      },
+      get_available_models: [
+        model({ id: "kokoro", name: "Kokoro-82M", is_downloaded: true }),
+        model({ id: "english", name: "English Model", is_downloaded: true }),
+      ],
+      get_current_model: "english",
+      get_voices: [
+        voice("v1", "Robin", "en-US", "Female"),
+        voice("v2", "Sam", "en-US", "Male"),
+      ],
+    });
+    await page.goto("/");
+    const savedVoices = async () =>
+      (await invokeCalls(page))
+        .filter((call) => call.cmd === "change_selected_voices_setting")
+        .map((call) => call.args);
+
+    await page.getByRole("button", { name: "Robin (American Female)" }).click();
+    await page.getByRole("option", { name: "Sam (American Male)" }).click();
+    const picker = page.getByRole("button", { name: "Sam (American Male)" });
+    await expect(picker).toBeEnabled();
+
+    // The reset button is next to the picker.
+    await picker.locator("xpath=../following-sibling::button").click();
+    await expect(
+      page.getByRole("button", { name: "Auto (By Language)" }),
+    ).toBeEnabled();
+
+    expect(await savedVoices()).toEqual([
+      { voices: { kokoro: "af_heart", english: "v2" } },
+      { voices: { kokoro: "af_heart" } },
+    ]);
   });
 
   test("offers only voices for a model with one language", async ({ page }) => {

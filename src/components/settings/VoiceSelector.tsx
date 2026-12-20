@@ -30,14 +30,19 @@ async function fetchVoices(): Promise<Voice[]> {
   }
 }
 
-/** Give it the model's ID as `key`, so that another model starts a new list. */
-export const VoiceSelector: React.FC = () => {
+interface VoiceSelectorProps {
+  /** The selected model. Also pass it as `key`, so another model starts a new list. */
+  modelId: string;
+}
+
+export const VoiceSelector: React.FC<VoiceSelectorProps> = ({ modelId }) => {
   const { t, i18n } = useTranslation();
-  const { getSetting, updateSetting, resetSetting, isUpdating } = useSettings();
+  const { getSetting, updateSetting, isUpdating } = useSettings();
   const [voices, setVoices] = useState<Voice[]>([]);
   const [refreshCount, setRefreshCount] = useState(0);
 
-  const selectedVoice = getSetting("selected_kokoro_voice") ?? null;
+  const savedVoices = getSetting("selected_voices") ?? {};
+  const selectedVoice = savedVoices[modelId] ?? null;
 
   useEffect(() => {
     // Ignores an answer that arrives after a newer request or another model.
@@ -63,20 +68,22 @@ export const VoiceSelector: React.FC = () => {
     ];
   }, [voices, t, i18n.language]);
 
+  // Saves this model's voice and keeps the other models' voices.
   const handleSelectVoice = async (value: string) => {
-    const voiceValue = value === "__auto__" ? null : value;
-    await updateSetting("selected_kokoro_voice", voiceValue);
+    const voices = { ...savedVoices };
+    if (value === "__auto__") {
+      delete voices[modelId];
+    } else {
+      voices[modelId] = value;
+    }
+    await updateSetting("selected_voices", voices);
   };
 
-  const handleReset = async () => {
-    await resetSetting("selected_kokoro_voice");
-  };
-
-  // A voice saved for another model isn't in the list, and Auto applies.
+  // Auto applies when the model doesn't have the saved voice.
   const selectedValue = voices.some((voice) => voice.id === selectedVoice)
     ? selectedVoice
     : "__auto__";
-  const disabled = isUpdating("selected_kokoro_voice");
+  const disabled = isUpdating("selected_voices");
 
   return (
     <SettingContainer
@@ -92,7 +99,10 @@ export const VoiceSelector: React.FC = () => {
           onRefresh={() => setRefreshCount((count) => count + 1)}
           placeholder={t("settings.modelSettings.voice.auto")}
         />
-        <ResetButton onClick={handleReset} disabled={disabled} />
+        <ResetButton
+          onClick={() => handleSelectVoice("__auto__")}
+          disabled={disabled}
+        />
       </div>
     </SettingContainer>
   );

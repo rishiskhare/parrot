@@ -547,9 +547,12 @@ impl TTSManager {
                 Some(tts_settings.selected_language.clone())
             };
             let available_voices = loaded_voices(&engine);
+            let saved_voice = tts_settings
+                .selected_voices
+                .get(&tts_settings.selected_model);
             let Some(voice) = choose_voice(
                 &available_voices,
-                tts_settings.selected_kokoro_voice.as_deref(),
+                saved_voice.map(String::as_str),
                 resolved_language.as_deref(),
             ) else {
                 fail("The speech model has no voices.");

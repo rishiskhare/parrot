@@ -300,7 +300,7 @@ pub fn run() {
         shortcut::change_start_hidden_setting,
         shortcut::change_autostart_setting,
         shortcut::change_selected_language_setting,
-        shortcut::change_kokoro_voice_setting,
+        shortcut::change_selected_voices_setting,
         shortcut::change_overlay_position_setting,
         shortcut::change_model_unload_timeout_setting,
         shortcut::suspend_binding,
