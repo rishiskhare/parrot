@@ -66,7 +66,8 @@ pub struct DownloadProgress {
 pub struct ModelManager {
     app_handle: AppHandle,
     models_dir: PathBuf,
-    available_models: Mutex<HashMap<String, ModelInfo>>,
+    /// In the order of [`model_catalog`].
+    available_models: Mutex<Vec<ModelInfo>>,
     cancel_flags: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 
@@ -83,14 +84,10 @@ impl ModelManager {
             fs::create_dir_all(&models_dir)?;
         }
 
-        let mut available_models = HashMap::new();
-        let kokoro = kokoro_model();
-        available_models.insert(kokoro.id.clone(), kokoro);
-
         let manager = Self {
             app_handle: app_handle.clone(),
             models_dir,
-            available_models: Mutex::new(available_models),
+            available_models: Mutex::new(model_catalog()),
             cancel_flags: Arc::new(Mutex::new(HashMap::new())),
         };
 
@@ -103,15 +100,13 @@ impl ModelManager {
         // Check which models are already downloaded
         manager.update_download_status()?;
 
-        // Auto-select a model if none is currently selected
-        manager.auto_select_model_if_needed()?;
+        manager.update_selected_model(None);
 
         Ok(manager)
     }
 
     pub fn get_available_models(&self) -> Vec<ModelInfo> {
-        let models = self.available_models.lock().unwrap();
-        models.values().cloned().collect()
+        self.available_models.lock().unwrap().clone()
     }
 
     pub fn model_dir(&self, model: &ModelInfo) -> PathBuf {
@@ -120,7 +115,7 @@ impl ModelManager {
 
     pub fn get_model_info(&self, model_id: &str) -> Option<ModelInfo> {
         let models = self.available_models.lock().unwrap();
-        models.get(model_id).cloned()
+        models.iter().find(|model| model.id == model_id).cloned()
     }
 
     fn update_download_status(&self) -> Result<()> {
@@ -136,7 +131,7 @@ impl ModelManager {
             .collect();
         let mut models = self.available_models.lock().unwrap();
 
-        for model in models.values_mut() {
+        for model in models.iter_mut() {
             model.is_downloading = downloading.contains(&model.id);
             // Ready when every component, or an older file it replaces, is on disk.
             let model_dir = self.models_dir.join(&model.filename);
@@ -162,56 +157,31 @@ impl ModelManager {
         Ok(())
     }
 
-    fn auto_select_model_if_needed(&self) -> Result<()> {
+    /// Selects another downloaded model if the selected one isn't downloaded, or
+    /// none if there isn't one. A model about to be deleted counts as not
+    /// downloaded.
+    pub fn update_selected_model(&self, deleting: Option<&str>) {
+        let mut models = self.get_available_models();
+        models.retain(|model| Some(model.id.as_str()) != deleting);
+
         let mut settings = get_settings(&self.app_handle);
-
-        // Clear stale selection: selected model is set but doesn't exist
-        // in available_models (e.g. deleted custom model file)
-        if !settings.selected_model.is_empty() {
-            let models = self.available_models.lock().unwrap();
-            let exists = models.contains_key(&settings.selected_model);
-            drop(models);
-
-            if !exists {
-                info!(
-                    "Selected model '{}' not found in available models, clearing selection",
-                    settings.selected_model
-                );
-                settings.selected_model = String::new();
-                write_settings(&self.app_handle, settings.clone());
-            }
+        let chosen = choose_model(&models, &settings.selected_model)
+            .map(|model| model.id.clone())
+            .unwrap_or_default();
+        if chosen != settings.selected_model {
+            info!(
+                "Selected model changed from '{}' to '{}'",
+                settings.selected_model, chosen
+            );
+            settings.selected_model = chosen;
+            write_settings(&self.app_handle, settings);
         }
-
-        // If no model is selected, pick the first downloaded one
-        if settings.selected_model.is_empty() {
-            // Find the first available (downloaded) model
-            let models = self.available_models.lock().unwrap();
-            if let Some(available_model) = models.values().find(|model| model.is_downloaded) {
-                info!(
-                    "Auto-selecting model: {} ({})",
-                    available_model.id, available_model.name
-                );
-
-                // Update settings with the selected model
-                let mut updated_settings = settings;
-                updated_settings.selected_model = available_model.id.clone();
-                write_settings(&self.app_handle, updated_settings);
-
-                info!("Successfully auto-selected model: {}", available_model.id);
-            }
-        }
-
-        Ok(())
     }
 
     pub async fn download_model(&self, model_id: &str) -> Result<()> {
-        let model_info = {
-            let models = self.available_models.lock().unwrap();
-            models.get(model_id).cloned()
-        };
-
-        let model_info =
-            model_info.ok_or_else(|| anyhow::anyhow!("Model not found: {}", model_id))?;
+        let model_info = self
+            .get_model_info(model_id)
+            .ok_or_else(|| anyhow::anyhow!("Model not found: {}", model_id))?;
 
         if model_info.components.is_empty() {
             anyhow::bail!("{model_id} has no files to download");
@@ -408,7 +378,7 @@ impl ModelManager {
         // Mark as complete
         {
             let mut models = self.available_models.lock().unwrap();
-            if let Some(model) = models.get_mut(model_id) {
+            if let Some(model) = models.iter_mut().find(|model| model.id == model_id) {
                 model.is_downloaded = true;
                 model.partial_size = 0;
             }
@@ -434,7 +404,8 @@ impl ModelManager {
             }
             flags.insert(model_id.to_string(), cancel_flag.clone());
         }
-        if let Some(model) = self.available_models.lock().unwrap().get_mut(model_id) {
+        let mut models = self.available_models.lock().unwrap();
+        if let Some(model) = models.iter_mut().find(|model| model.id == model_id) {
             model.is_downloading = true;
         }
         let slot = DownloadSlot {
@@ -473,13 +444,9 @@ impl ModelManager {
     pub fn delete_model(&self, model_id: &str) -> Result<()> {
         debug!("ModelManager: delete_model called for: {}", model_id);
 
-        let model_info = {
-            let models = self.available_models.lock().unwrap();
-            models.get(model_id).cloned()
-        };
-
-        let model_info =
-            model_info.ok_or_else(|| anyhow::anyhow!("Model not found: {}", model_id))?;
+        let model_info = self
+            .get_model_info(model_id)
+            .ok_or_else(|| anyhow::anyhow!("Model not found: {}", model_id))?;
 
         debug!("ModelManager: Found model info: {:?}", model_info);
 
@@ -517,7 +484,7 @@ impl ModelManager {
         // Update state immediately for UI responsiveness
         {
             let mut models = self.available_models.lock().unwrap();
-            if let Some(model) = models.get_mut(model_id) {
+            if let Some(model) = models.iter_mut().find(|model| model.id == model_id) {
                 model.is_downloading = false;
             }
         }
@@ -546,16 +513,26 @@ impl Drop for DownloadSlot<'_> {
             .lock()
             .unwrap()
             .remove(&self.model_id);
-        if let Some(model) = self
-            .manager
-            .available_models
-            .lock()
-            .unwrap()
-            .get_mut(&self.model_id)
-        {
+        let mut models = self.manager.available_models.lock().unwrap();
+        if let Some(model) = models.iter_mut().find(|model| model.id == self.model_id) {
             model.is_downloading = false;
         }
     }
+}
+
+/// Every model Parrot offers, in the order the app lists them. The first
+/// downloaded one is used when the selected model isn't available.
+fn model_catalog() -> Vec<ModelInfo> {
+    vec![kokoro_model()]
+}
+
+/// The selected model if it's downloaded, or else the first downloaded one.
+fn choose_model<'a>(models: &'a [ModelInfo], selected: &str) -> Option<&'a ModelInfo> {
+    let mut downloaded = models.iter().filter(|model| model.is_downloaded);
+    downloaded
+        .clone()
+        .find(|model| model.id == selected)
+        .or_else(|| downloaded.next())
 }
 
 /// Kokoro-82M v1.0: onnx-community's 8-bit weight export, and the voice
@@ -668,6 +645,48 @@ pub(crate) fn kokoro_languages() -> Vec<String> {
     .iter()
     .map(|l| l.to_string())
     .collect()
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    fn model(id: &str, is_downloaded: bool) -> ModelInfo {
+        ModelInfo {
+            id: id.to_string(),
+            is_downloaded,
+            ..kokoro_model()
+        }
+    }
+
+    fn chosen<'a>(models: &'a [ModelInfo], selected: &str) -> Option<&'a str> {
+        choose_model(models, selected).map(|model| model.id.as_str())
+    }
+
+    #[test]
+    fn keeps_the_selected_model_while_it_is_downloaded() {
+        let models = [model("a", true), model("b", true)];
+        assert_eq!(chosen(&models, "b"), Some("b"));
+    }
+
+    #[test]
+    fn falls_back_to_the_first_downloaded_model() {
+        let models = [
+            model("a", false),
+            model("b", true),
+            model("c", true),
+            model("d", false),
+        ];
+        assert_eq!(chosen(&models, "d"), Some("b"));
+        assert_eq!(chosen(&models, "unknown"), Some("b"));
+        assert_eq!(chosen(&models, ""), Some("b"));
+    }
+
+    #[test]
+    fn chooses_nothing_when_no_model_is_downloaded() {
+        assert_eq!(chosen(&[model("a", false)], "a"), None);
+        assert_eq!(chosen(&[], "a"), None);
+    }
 }
 
 #[cfg(test)]

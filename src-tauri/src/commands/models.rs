@@ -36,18 +36,13 @@ pub async fn download_model(
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_model(
-    app_handle: AppHandle,
     model_manager: State<'_, Arc<ModelManager>>,
     tts_manager: State<'_, Arc<TTSManager>>,
     model_id: String,
 ) -> Result<(), String> {
-    // If deleting the active model, clear the setting
-    let settings = get_settings(&app_handle);
-    if settings.selected_model == model_id {
-        let mut settings = get_settings(&app_handle);
-        settings.selected_model = String::new();
-        write_settings(&app_handle, settings);
-    }
+    // Saved first: a load of this model already running checks the selection
+    // when it finishes.
+    model_manager.update_selected_model(Some(&model_id));
 
     // Unload TTS model from memory if it's the one being deleted
     if tts_manager.get_current_model().as_deref() == Some(model_id.as_str()) {

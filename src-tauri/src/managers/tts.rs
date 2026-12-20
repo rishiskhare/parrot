@@ -22,8 +22,6 @@ use crate::overlay::{hide_speaking_overlay, show_overlay_caption, show_speaking_
 use crate::settings::{get_settings, ModelUnloadTimeout};
 use crate::text_normalization::normalize_text_for_tts;
 
-/// The built-in default model.
-pub const MODEL_ID: &str = "kokoro";
 const ENGINE_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(2);
 /// Number of samples to crossfade between text-level chunks (10ms @ 24kHz).
 /// Matches the crossfade length the Kokoro model uses between its sub-chunks
@@ -321,6 +319,11 @@ impl TTSManager {
             let announced = Cell::new(false);
 
             let load = |model_id: &str| {
+                if model_id.is_empty() {
+                    return Err(
+                        "No speech model is selected. Choose one on the Models page.".to_string(),
+                    );
+                }
                 let Some(model_info) = model_manager.get_model_info(model_id) else {
                     return Err(format!("Model not found: {model_id}"));
                 };
@@ -1237,14 +1240,9 @@ fn clear_sink_if_owned_by_request(current_sink: &Arc<Mutex<Option<ActiveSink>>>,
     }
 }
 
-/// The selected model id, falling back to the built-in Kokoro model.
-pub fn selected_model_id(app_handle: &AppHandle) -> String {
-    let selected = get_settings(app_handle).selected_model;
-    if selected.is_empty() {
-        MODEL_ID.to_string()
-    } else {
-        selected
-    }
+/// The selected model's ID, empty when no model is selected.
+fn selected_model_id(app_handle: &AppHandle) -> String {
+    get_settings(app_handle).selected_model
 }
 
 fn open_output_stream(app_handle: &AppHandle) -> std::result::Result<MixerDeviceSink, String> {
