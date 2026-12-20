@@ -79,15 +79,10 @@ pub async fn set_active_model(
 
     // Persist the selection
     let mut settings = get_settings(&app_handle);
-    settings.selected_model = model_id.clone();
+    settings.selected_model = model_id;
     write_settings(&app_handle, settings);
 
-    // Swap engines if another model is loaded, then preload in the background.
-    if tts_manager.is_model_loaded()
-        && tts_manager.get_current_model().as_deref() != Some(model_id.as_str())
-    {
-        tts_manager.unload_model();
-    }
+    // Saved first: a load already running checks the selection when it finishes.
     tts_manager.initiate_model_load();
 
     Ok(())

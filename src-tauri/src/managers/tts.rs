@@ -6,6 +6,7 @@ use log::{debug, error, info};
 use rodio::buffer::SamplesBuffer;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player};
 use serde::Serialize;
+use std::cell::Cell;
 use std::num::NonZero;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::managers::history::HistoryManager;
-use crate::managers::model::{EngineType, ModelManager};
+use crate::managers::model::ModelManager;
 use crate::overlay::{hide_speaking_overlay, show_overlay_caption, show_speaking_overlay};
 use crate::settings::{get_settings, ModelUnloadTimeout};
 use crate::text_normalization::normalize_text_for_tts;
@@ -81,12 +82,78 @@ pub struct TTSManager {
 struct LoadingGuard {
     is_loading: Arc<Mutex<bool>>,
     condvar: Arc<Condvar>,
+    /// The flag is already cleared, and may belong to a newer load.
+    finished: bool,
+}
+
+impl LoadingGuard {
+    /// Starts a load, unless one is running or `is_current` finds that the
+    /// selected model is already loaded.
+    fn start(
+        is_loading: &Arc<Mutex<bool>>,
+        condvar: &Arc<Condvar>,
+        is_current: impl FnOnce() -> bool,
+    ) -> Option<Self> {
+        let mut loading = lock_loading(is_loading);
+        if *loading || is_current() {
+            return None;
+        }
+        *loading = true;
+        Some(Self {
+            is_loading: Arc::clone(is_loading),
+            condvar: Arc::clone(condvar),
+            finished: false,
+        })
+    }
+
+    /// Ends the load if `install` returns a result, in one step: `start` can't
+    /// run between `install` and clearing the flag.
+    fn finish_with<R>(&mut self, install: impl FnOnce() -> Option<R>) -> Option<R> {
+        let mut loading = lock_loading(&self.is_loading);
+        let installed = install()?;
+        *loading = false;
+        self.finished = true;
+        self.condvar.notify_all();
+        Some(installed)
+    }
 }
 
 impl Drop for LoadingGuard {
     fn drop(&mut self) {
-        *self.is_loading.lock().unwrap_or_else(|p| p.into_inner()) = false;
-        self.condvar.notify_all();
+        if !self.finished {
+            *lock_loading(&self.is_loading) = false;
+            self.condvar.notify_all();
+        }
+    }
+}
+
+/// Locks the loading flag. A panic can't leave it half-updated, so a poisoned
+/// lock is recovered.
+fn lock_loading(is_loading: &Mutex<bool>) -> std::sync::MutexGuard<'_, bool> {
+    is_loading.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Loads the selected model and installs the outcome. If the selection changed
+/// during the load, drops that outcome and loads the new selection instead.
+///
+/// A switch saves the selection and then calls [`LoadingGuard::start`]. Either
+/// this sees the new selection before it finishes, or `start` runs after it
+/// finished and begins a new load.
+fn load_selected<T, R>(
+    mut loading_guard: LoadingGuard,
+    selected: impl Fn() -> String,
+    load: impl Fn(&str) -> T,
+    install: impl Fn(&str, T) -> R,
+) -> R {
+    loop {
+        let model_id = selected();
+        let outcome = load(&model_id);
+        let installed = loading_guard
+            .finish_with(|| (selected() == model_id).then(|| install(&model_id, outcome)));
+        if let Some(installed) = installed {
+            return installed;
+        }
+        info!("The selected model changed while {model_id} was loading");
     }
 }
 
@@ -226,99 +293,89 @@ impl TTSManager {
         true
     }
 
-    /// Kick off model loading in the background. No-op if already loading or loaded.
+    /// Loads the selected model in the background, replacing another loaded
+    /// model. No-op if it is already loaded. A load already running picks up a
+    /// new selection itself.
     pub fn initiate_model_load(&self) {
-        {
-            let mut is_loading = self.is_loading.lock().unwrap();
-            if *is_loading || engine_is_loaded(&self.engine) {
-                return;
-            }
-            *is_loading = true;
-        }
-        let loading_guard = LoadingGuard {
-            is_loading: Arc::clone(&self.is_loading),
-            condvar: Arc::clone(&self.loading_condvar),
+        let is_current =
+            || self.get_current_model().as_deref() == Some(&selected_model_id(&self.app_handle));
+        let Some(loading_guard) =
+            LoadingGuard::start(&self.is_loading, &self.loading_condvar, is_current)
+        else {
+            return;
         };
+        if self.is_model_loaded() {
+            self.unload_model();
+        }
 
         let engine = Arc::clone(&self.engine);
         let app_handle = self.app_handle.clone();
         let model_manager = Arc::clone(&self.model_manager);
         let loaded_model_id = Arc::clone(&self.loaded_model_id);
-        let model_id = selected_model_id(&self.app_handle);
         let espeak_ng_path = self.espeak_ng_path.clone();
         let espeak_ng_data_path = self.espeak_ng_data_path.clone();
 
         thread::spawn(move || {
-            let _loading_guard = loading_guard;
+            // Whether the frontend was told that a load started.
+            let announced = Cell::new(false);
 
-            // Resolve human-readable name from ModelManager; fall back to ID if missing.
-            let model_info = model_manager.get_model_info(&model_id);
-            let model_name = model_info
-                .as_ref()
-                .map(|info| info.name.clone())
-                .unwrap_or_else(|| model_id.clone());
-            let engine_type = model_info
-                .as_ref()
-                .map(|info| info.engine_type.clone())
-                .unwrap_or(EngineType::Kokoro);
-
-            let model_dir = match model_info
-                .as_ref()
-                .map(|info| model_manager.model_dir(info))
-                .filter(|dir| dir.is_dir())
-                .ok_or_else(|| format!("{model_name} isn't downloaded"))
-            {
-                Ok(dir) => dir,
-                Err(e) => {
-                    error!("{}", e);
-                    let _ = app_handle.emit("tts-error", e.clone());
-                    return;
+            let load = |model_id: &str| {
+                let Some(model_info) = model_manager.get_model_info(model_id) else {
+                    return Err(format!("Model not found: {model_id}"));
+                };
+                let model_dir = model_manager.model_dir(&model_info);
+                if !model_dir.is_dir() {
+                    return Err(format!("{} isn't downloaded", model_info.name));
                 }
-            };
 
-            info!("Loading {} model from {:?}", model_name, model_dir);
-            emit_model_state(&app_handle, "loading_started", None);
-            let load_result = catch_engine_panic(|| {
-                let mut loaded = model_families::family_for(&engine_type).load(&LoadContext {
-                    model_dir: &model_dir,
-                    espeak_bin: espeak_ng_path.clone(),
-                    espeak_data: espeak_ng_data_path.clone(),
-                })?;
-                info!("Warming up {} pipeline (espeak-ng + ORT)...", model_name);
-                let warmup_voice = loaded.default_voice();
-                let _ = loaded.synthesize("Hello.", &warmup_voice, 1.0);
-                let voices = normalized_voices(loaded.list_voices());
-                Ok((loaded, voices))
-            })
-            .unwrap_or_else(|EnginePanicked| Err("the speech engine crashed".to_string()));
-
-            let load_error = match load_result {
-                Err(e) => {
-                    let engine_error = format!(
+                info!("Loading {} model from {:?}", model_info.name, model_dir);
+                emit_model_state(&app_handle, "loading_started", None);
+                announced.set(true);
+                catch_engine_panic(|| {
+                    let family = model_families::family_for(&model_info.engine_type);
+                    let mut loaded = family.load(&LoadContext {
+                        model_dir: &model_dir,
+                        espeak_bin: espeak_ng_path.clone(),
+                        espeak_data: espeak_ng_data_path.clone(),
+                    })?;
+                    info!("Warming up {} pipeline...", model_info.name);
+                    let warmup_voice = loaded.default_voice();
+                    let _ = loaded.synthesize("Hello.", &warmup_voice, 1.0);
+                    let voices = normalized_voices(loaded.list_voices());
+                    Ok((loaded, voices))
+                })
+                .unwrap_or_else(|EnginePanicked| Err("the speech engine crashed".to_string()))
+                .map_err(|e| {
+                    format!(
                         "Failed to load {} from {}: {}",
-                        model_name,
+                        model_info.name,
                         model_dir.display(),
                         e
-                    );
-                    error!("{}", engine_error);
-                    lock_slot(&engine).unload();
-                    *loaded_model_id.lock().unwrap() = None;
-                    Some(engine_error)
-                }
-                Ok((loaded, voices)) => {
-                    lock_slot(&engine).load(loaded, voices);
-                    *loaded_model_id.lock().unwrap() = Some(model_id.clone());
-                    None
-                }
+                    )
+                })
             };
 
-            if let Some(error_msg) = load_error {
-                hide_speaking_overlay(&app_handle);
-                emit_model_state(&app_handle, "loading_failed", Some(error_msg.clone()));
-                let _ = app_handle.emit("tts-error", error_msg);
-            } else {
-                info!("{} model loaded successfully", model_name);
-                emit_model_state(&app_handle, "loaded", None);
+            let install = |model_id: &str, outcome: Result<(TtsEngine, Vec<String>), String>| {
+                let (loaded, voices) = outcome?;
+                lock_slot(&engine).load(loaded, voices);
+                *loaded_model_id.lock().unwrap() = Some(model_id.to_string());
+                Ok::<_, String>(model_id.to_string())
+            };
+
+            let selected = || selected_model_id(&app_handle);
+            match load_selected(loading_guard, selected, load, install) {
+                Ok(model_id) => {
+                    info!("{} model loaded successfully", model_id);
+                    emit_model_state(&app_handle, "loaded", None);
+                }
+                Err(error_msg) => {
+                    error!("{}", error_msg);
+                    if announced.get() {
+                        hide_speaking_overlay(&app_handle);
+                        emit_model_state(&app_handle, "loading_failed", Some(error_msg.clone()));
+                    }
+                    let _ = app_handle.emit("tts-error", error_msg);
+                }
             }
         });
     }
@@ -446,9 +503,9 @@ impl TTSManager {
             };
 
             {
-                let mut loading = is_loading.lock().unwrap();
+                let mut loading = lock_loading(&is_loading);
                 while *loading {
-                    loading = condvar.wait(loading).unwrap();
+                    loading = condvar.wait(loading).unwrap_or_else(|p| p.into_inner());
                 }
             }
 
@@ -1411,7 +1468,7 @@ const OVERLAY_TICK: Duration = Duration::from_millis(50);
 #[cfg(test)]
 mod tests {
     use super::{
-        caption_pages, catch_engine_panic, engine_is_loaded, loaded_voices,
+        caption_pages, catch_engine_panic, engine_is_loaded, load_selected, loaded_voices,
         normalize_kokoro_language_code, request_is_active, select_kokoro_voice_for_text,
         select_voice_for_language, sentence_language, split_for_playback,
         take_engine_for_active_request, EnginePanicked, EngineSlot, LoadingGuard, TakeEngine,
@@ -1846,12 +1903,10 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
 
     #[test]
     fn a_panic_while_loading_wakes_waiting_requests() {
-        let is_loading = Arc::new(Mutex::new(true));
+        let is_loading = Arc::new(Mutex::new(false));
         let condvar = Arc::new(Condvar::new());
-        let loading_guard = LoadingGuard {
-            is_loading: Arc::clone(&is_loading),
-            condvar: Arc::clone(&condvar),
-        };
+        let loading_guard =
+            LoadingGuard::start(&is_loading, &condvar, || false).expect("nothing is loading");
 
         // The lock is held until the wait starts, so the guard can't clear the
         // flag before then.
@@ -1867,6 +1922,161 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         assert!(!wait.timed_out(), "the waiting request should be woken");
         assert!(!*loading);
         assert!(loader.join().is_err());
+    }
+
+    /// Stands in for the app: the saved selection, the loaded model and the
+    /// loading flag.
+    #[derive(Clone, Default)]
+    struct FakeApp {
+        selected: Arc<Mutex<String>>,
+        loaded: Arc<Mutex<Option<String>>>,
+        is_loading: Arc<Mutex<bool>>,
+        condvar: Arc<Condvar>,
+    }
+
+    impl FakeApp {
+        fn select(&self, model_id: &str) {
+            *self.selected.lock().unwrap() = model_id.to_string();
+        }
+
+        fn selected(&self) -> String {
+            self.selected.lock().unwrap().clone()
+        }
+
+        fn loaded(&self) -> Option<String> {
+            self.loaded.lock().unwrap().clone()
+        }
+
+        fn start(&self) -> Option<LoadingGuard> {
+            LoadingGuard::start(&self.is_loading, &self.condvar, || {
+                self.loaded() == Some(self.selected())
+            })
+        }
+
+        /// Loads the selection, calling `during_load` with each model's id.
+        /// The outcome of `during_load` is the outcome of that load.
+        fn load(
+            &self,
+            guard: LoadingGuard,
+            during_load: impl Fn(&str) -> Result<(), String>,
+        ) -> Result<(), String> {
+            load_selected(
+                guard,
+                || self.selected(),
+                during_load,
+                |model_id, outcome| {
+                    outcome?;
+                    *self.loaded.lock().unwrap() = Some(model_id.to_string());
+                    Ok(())
+                },
+            )
+        }
+    }
+
+    #[test]
+    fn an_undisturbed_load_runs_once() {
+        let app = FakeApp::default();
+        app.select("a");
+        let loads = Mutex::new(Vec::new());
+
+        let outcome = app.load(app.start().expect("nothing is loading"), |id| {
+            loads.lock().unwrap().push(id.to_string());
+            Ok(())
+        });
+
+        assert_eq!(outcome, Ok(()));
+        assert_eq!(*loads.lock().unwrap(), ["a"]);
+        assert_eq!(app.loaded().as_deref(), Some("a"));
+        assert!(!*app.is_loading.lock().unwrap());
+        assert!(app.start().is_none(), "the selected model is loaded");
+    }
+
+    #[test]
+    fn switching_during_a_load_installs_only_the_new_model() {
+        let app = FakeApp::default();
+        app.select("a");
+
+        let outcome = app.load(app.start().expect("nothing is loading"), |id| {
+            assert_eq!(app.loaded(), None, "the old selection isn't installed");
+            if id == "a" {
+                app.select("b");
+                assert!(app.start().is_none(), "the running load handles the switch");
+            }
+            Ok(())
+        });
+
+        assert_eq!(outcome, Ok(()));
+        assert_eq!(app.loaded().as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_failed_load_of_the_old_selection_is_not_reported() {
+        let app = FakeApp::default();
+        app.select("a");
+
+        let outcome = app.load(app.start().expect("nothing is loading"), |id| {
+            if id == "a" {
+                app.select("b");
+                return Err("a is broken".to_string());
+            }
+            Ok(())
+        });
+
+        assert_eq!(outcome, Ok(()));
+        assert_eq!(app.loaded().as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_failed_load_is_reported_and_can_be_retried() {
+        let app = FakeApp::default();
+        app.select("a");
+
+        let outcome = app.load(app.start().expect("nothing is loading"), |_| {
+            Err("a is broken".to_string())
+        });
+
+        assert_eq!(outcome, Err("a is broken".to_string()));
+        assert_eq!(app.loaded(), None);
+        assert!(app.start().is_some(), "a failed load can be retried");
+    }
+
+    #[test]
+    fn a_finished_guard_does_not_end_the_next_load() {
+        let app = FakeApp::default();
+        app.select("a");
+        let mut first = app.start().expect("nothing is loading");
+        first.finish_with(|| Some(()));
+
+        let _second = app.start().expect("the first load finished");
+        drop(first);
+
+        assert!(
+            *app.is_loading.lock().unwrap(),
+            "the second load still runs"
+        );
+    }
+
+    #[test]
+    fn the_last_of_many_quick_switches_ends_up_loaded() {
+        for round in 0..200 {
+            let app = FakeApp::default();
+            let mut loaders = Vec::new();
+            for switch in 0..20 {
+                app.select(&format!("{round}-{switch}"));
+                if let Some(guard) = app.start() {
+                    let app = app.clone();
+                    loaders.push(thread::spawn(move || app.load(guard, |_| Ok(()))));
+                }
+                // Lets switches land at different points of a load.
+                for _ in 0..(round % 7) * switch {
+                    thread::yield_now();
+                }
+            }
+            for loader in loaders {
+                assert_eq!(loader.join().expect("loader should not panic"), Ok(()));
+            }
+            assert_eq!(app.loaded(), Some(app.selected()));
+        }
     }
 
     #[test]
