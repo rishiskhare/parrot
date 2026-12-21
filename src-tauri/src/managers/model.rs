@@ -48,9 +48,9 @@ pub struct ModelInfo {
     pub is_downloading: bool,
     pub partial_size: u64,
     pub engine_type: EngineType,
-    pub accuracy_score: f32,  // 0.0 to 1.0, higher is more accurate
-    pub speed_score: f32,     // 0.0 to 1.0, higher is faster
-    pub is_recommended: bool, // Whether this is the recommended model for new users
+    pub naturalness_score: f32, // 0.0 to 1.0, higher sounds more natural
+    pub speed_score: f32,       // 0.0 to 1.0, higher is faster
+    pub is_recommended: bool,   // Whether this is the recommended model for new users
     pub supported_languages: Vec<String>, // Languages this model supports
     /// The files that make up the model, each downloaded into the model directory.
     pub components: Vec<ModelComponent>,
@@ -572,14 +572,14 @@ fn phonon_model() -> ModelInfo {
     ModelInfo {
         id: "phonon".to_string(),
         name: "Phonon-31M".to_string(),
-        description: "Small and fast. English only.".to_string(),
+        description: "Small and fast, English only".to_string(),
         filename: "phonon".to_string(),
         size_mb: components.iter().map(|c| c.size_mb).sum(),
         is_downloaded: false,
         is_downloading: false,
         partial_size: 0,
         engine_type: EngineType::Phonon,
-        accuracy_score: 0.85,
+        naturalness_score: 0.85,
         speed_score: 0.90,
         is_recommended: false,
         supported_languages: vec!["en".to_string()],
@@ -602,15 +602,15 @@ fn kokoro_model() -> ModelInfo {
     ModelInfo {
         id: "kokoro".to_string(),
         name: "Kokoro-82M".to_string(),
-        description: "Fast and accurate".to_string(),
+        description: "Fast and supports 8 languages".to_string(),
         filename: "kokoro".to_string(),
         size_mb: 197,
         is_downloaded: false,
         is_downloading: false,
         partial_size: 0,
         engine_type: EngineType::Kokoro,
-        accuracy_score: 0.80,
-        speed_score: 0.85,
+        naturalness_score: 0.80,
+        speed_score: 0.80,
         is_recommended: true,
         supported_languages: kokoro_languages(),
         components: vec![

@@ -407,7 +407,7 @@ export type ModelInfo = { id: string; name: string; description: string;
 /**
  * Directory name under the models directory.
  */
-filename: string; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; engine_type: EngineType; accuracy_score: number; speed_score: number; is_recommended: boolean; supported_languages: string[]; 
+filename: string; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; engine_type: EngineType; naturalness_score: number; speed_score: number; is_recommended: boolean; supported_languages: string[]; 
 /**
  * The files that make up the model, each downloaded into the model directory.
  */

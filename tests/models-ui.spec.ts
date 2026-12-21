@@ -11,7 +11,7 @@ const model = (overrides: Record<string, unknown>) => ({
   partial_size: 0,
   is_directory: true,
   engine_type: "Kokoro",
-  accuracy_score: 0.8,
+  naturalness_score: 0.8,
   speed_score: 0.85,
   is_recommended: false,
   supported_languages: ["en"],

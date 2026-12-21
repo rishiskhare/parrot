@@ -11,7 +11,7 @@
     "recommended": "Recommended",
     "downloadFailed": "Download failed. Please try again.",
     "modelCard": {
-      "accuracy": "accuracy",
+      "naturalness": "naturalness",
       "speed": "speed"
     },
     "errors": {
