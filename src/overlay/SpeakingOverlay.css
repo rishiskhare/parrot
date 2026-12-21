@@ -1,16 +1,17 @@
-/* The overlay pill. Its size is fixed: with the 16px padding around #root in
-   index.html it matches OVERLAY_WIDTH and OVERLAY_HEIGHT in
-   src-tauri/src/overlay.rs, so the window never resizes. */
+/* The overlay card: the caption across the full width, the controls below.
+   Its size is fixed: with the 16px padding around #root in index.html it
+   matches OVERLAY_WIDTH and OVERLAY_HEIGHT in src-tauri/src/overlay.rs, so
+   the window never resizes. */
 .overlay {
   box-sizing: border-box;
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  gap: 8px;
   width: 520px;
-  height: 56px;
-  padding: 0 10px 0 16px;
+  height: 96px;
+  padding: 12px 16px 8px;
   background: #121412;
-  border-radius: 28px;
+  border-radius: 18px;
   box-shadow:
     0 4px 12px rgba(0, 0, 0, 0.28),
     inset 0 0 0 1px rgba(255, 255, 255, 0.07);
@@ -25,54 +26,26 @@
   opacity: 1;
 }
 
-/* Sprite pixels at 2 screen pixels each, so the parrot stays crisp. */
+/* The parrot mascot. It pulses while Parrot prepares the speech. */
 .parrot {
   flex-shrink: 0;
-  width: 36px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
 }
 
-.parrot .eye-closed {
-  visibility: hidden;
+.overlay[data-state="processing"] .parrot {
+  animation: pulse 1.6s ease-in-out infinite;
 }
 
-.overlay[data-state="processing"] .parrot .eye-open {
-  animation: blink-open 2.4s steps(1) infinite;
-}
-
-.overlay[data-state="processing"] .parrot .eye-closed {
-  animation: blink-closed 2.4s steps(1) infinite;
-}
-
-@keyframes blink-open {
-  0%,
-  88%,
-  97%,
-  100% {
-    visibility: visible;
-  }
-  89%,
-  96% {
-    visibility: hidden;
+@keyframes pulse {
+  50% {
+    opacity: 0.4;
   }
 }
 
-@keyframes blink-closed {
-  0%,
-  88%,
-  97%,
-  100% {
-    visibility: hidden;
-  }
-  89%,
-  96% {
-    visibility: visible;
-  }
-}
-
+/* Two lines tall even for one line of text, so the controls stay put. */
 .overlay-text {
-  flex: 1;
-  min-width: 0;
+  height: 36px;
   margin: 0;
   font-size: 13px;
   line-height: 18px;
@@ -88,7 +61,18 @@
 
 .controls {
   display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+/* Pause and stop, at the right end of the row. The negative margin cancels
+   the stop button's 8px of space around its icon, so the icon lines up with
+   the right edge of the text. */
+.playback {
+  display: flex;
   gap: 2px;
+  margin-left: auto;
+  margin-right: -8px;
 }
 
 .control {
@@ -102,6 +86,41 @@
   display: grid;
   place-items: center;
   cursor: pointer;
+  transition: background-color 100ms ease-out;
+}
+
+.control:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.control:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* A button that shows a setting's current value, such as the model or
+   "1.25×", and opens a menu of the others. It is plain text with no padding,
+   so the row's gap is the space people see, and hovering brightens it. The
+   small radius shapes the focus ring. */
+.control.menu-button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  transition: color 100ms ease-out;
+}
+
+.control.menu-button:hover:not(:disabled),
+.control.menu-button:active:not(:disabled) {
+  background: transparent;
+  color: #fff;
+}
+
+.menu-button svg {
+  opacity: 0.6;
 }
 
 .control:focus-visible {

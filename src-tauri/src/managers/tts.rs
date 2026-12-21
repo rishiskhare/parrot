@@ -1428,7 +1428,7 @@ fn clause_end(text: &str, budget: usize) -> Option<usize> {
 
 /// Most characters the overlay shows at once: about two lines of its text
 /// box (see SpeakingOverlay.css). Longer chunks are shown as several captions.
-const CAPTION_MAX_CHARS: usize = 100;
+const CAPTION_MAX_CHARS: usize = 140;
 
 /// Splits a chunk into captions that fit the overlay, breaking between words
 /// into captions of similar length.
@@ -2054,7 +2054,10 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
                     improve by reflecting on their own prior attempts at a task, without \
                     retraining model weights.";
         let captions = caption_pages(text);
-        assert_eq!(captions.len(), 3);
+        assert_eq!(
+            captions.len(),
+            text.chars().count().div_ceil(CAPTION_MAX_CHARS)
+        );
         assert_eq!(captions.join(" "), text);
         let longest_word = text
             .split_whitespace()

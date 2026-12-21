@@ -248,6 +248,8 @@
     "processing": "Processing...",
     "stop": "Stop",
     "pause": "Pause",
-    "resume": "Resume"
+    "resume": "Resume",
+    "speed": "Speed",
+    "model": "Model"
   }
 }
