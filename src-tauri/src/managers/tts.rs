@@ -76,6 +76,20 @@ pub struct TTSManager {
     espeak_ng_data_path: Option<PathBuf>,
 }
 
+/// Held while a model loads. Dropping it clears the loading flag and wakes the
+/// requests waiting for the load, also when the loading thread panics.
+struct LoadingGuard {
+    is_loading: Arc<Mutex<bool>>,
+    condvar: Arc<Condvar>,
+}
+
+impl Drop for LoadingGuard {
+    fn drop(&mut self) {
+        *self.is_loading.lock().unwrap_or_else(|p| p.into_inner()) = false;
+        self.condvar.notify_all();
+    }
+}
+
 impl Drop for TTSManager {
     fn drop(&mut self) {
         self.shutdown_signal.store(true, Ordering::Relaxed);
@@ -214,15 +228,19 @@ impl TTSManager {
 
     /// Kick off model loading in the background. No-op if already loading or loaded.
     pub fn initiate_model_load(&self) {
-        let mut is_loading = self.is_loading.lock().unwrap();
-        if *is_loading || engine_is_loaded(&self.engine) {
-            return;
+        {
+            let mut is_loading = self.is_loading.lock().unwrap();
+            if *is_loading || engine_is_loaded(&self.engine) {
+                return;
+            }
+            *is_loading = true;
         }
-        *is_loading = true;
+        let loading_guard = LoadingGuard {
+            is_loading: Arc::clone(&self.is_loading),
+            condvar: Arc::clone(&self.loading_condvar),
+        };
 
         let engine = Arc::clone(&self.engine);
-        let is_loading_arc = Arc::clone(&self.is_loading);
-        let condvar = Arc::clone(&self.loading_condvar);
         let app_handle = self.app_handle.clone();
         let model_manager = Arc::clone(&self.model_manager);
         let loaded_model_id = Arc::clone(&self.loaded_model_id);
@@ -231,6 +249,8 @@ impl TTSManager {
         let espeak_ng_data_path = self.espeak_ng_data_path.clone();
 
         thread::spawn(move || {
+            let _loading_guard = loading_guard;
+
             // Resolve human-readable name from ModelManager; fall back to ID if missing.
             let model_info = model_manager.get_model_info(&model_id);
             let model_name = model_info
@@ -252,19 +272,25 @@ impl TTSManager {
                 Err(e) => {
                     error!("{}", e);
                     let _ = app_handle.emit("tts-error", e.clone());
-                    *is_loading_arc.lock().unwrap() = false;
-                    condvar.notify_all();
                     return;
                 }
             };
 
             info!("Loading {} model from {:?}", model_name, model_dir);
             emit_model_state(&app_handle, "loading_started", None);
-            let load_result = model_families::family_for(&engine_type).load(&LoadContext {
-                model_dir: &model_dir,
-                espeak_bin: espeak_ng_path.clone(),
-                espeak_data: espeak_ng_data_path.clone(),
-            });
+            let load_result = catch_engine_panic(|| {
+                let mut loaded = model_families::family_for(&engine_type).load(&LoadContext {
+                    model_dir: &model_dir,
+                    espeak_bin: espeak_ng_path.clone(),
+                    espeak_data: espeak_ng_data_path.clone(),
+                })?;
+                info!("Warming up {} pipeline (espeak-ng + ORT)...", model_name);
+                let warmup_voice = loaded.default_voice();
+                let _ = loaded.synthesize("Hello.", &warmup_voice, 1.0);
+                let voices = normalized_voices(loaded.list_voices());
+                Ok((loaded, voices))
+            })
+            .unwrap_or_else(|EnginePanicked| Err("the speech engine crashed".to_string()));
 
             let load_error = match load_result {
                 Err(e) => {
@@ -279,11 +305,7 @@ impl TTSManager {
                     *loaded_model_id.lock().unwrap() = None;
                     Some(engine_error)
                 }
-                Ok(mut loaded) => {
-                    info!("Warming up {} pipeline (espeak-ng + ORT)...", model_name);
-                    let warmup_voice = loaded.default_voice();
-                    let _ = loaded.synthesize("Hello.", &warmup_voice, 1.0);
-                    let voices = normalized_voices(loaded.list_voices());
+                Ok((loaded, voices)) => {
                     lock_slot(&engine).load(loaded, voices);
                     *loaded_model_id.lock().unwrap() = Some(model_id.clone());
                     None
@@ -298,8 +320,6 @@ impl TTSManager {
                 info!("{} model loaded successfully", model_name);
                 emit_model_state(&app_handle, "loaded", None);
             }
-            *is_loading_arc.lock().unwrap() = false;
-            condvar.notify_all();
         });
     }
 
@@ -398,6 +418,7 @@ impl TTSManager {
         self.last_activity.store(now_ms(), Ordering::Relaxed);
 
         let engine = Arc::clone(&self.engine);
+        let loaded_model_id = Arc::clone(&self.loaded_model_id);
         let is_loading = Arc::clone(&self.is_loading);
         let condvar = Arc::clone(&self.loading_condvar);
         let generation = Arc::clone(&self.generation);
@@ -543,7 +564,7 @@ impl TTSManager {
                 // Take the engine out of its slot so the mutex is released
                 // during the (potentially long) synthesize() call. The slot
                 // still reports the model as loaded while it is in use.
-                let (mut kokoro_engine, load_epoch) = match take_engine_for_active_request(
+                let (kokoro_engine, load_epoch) = match take_engine_for_active_request(
                     &engine,
                     &generation,
                     &active_request,
@@ -566,14 +587,29 @@ impl TTSManager {
                     return;
                 }
 
-                // Synthesize WITHOUT holding the mutex lock.
-                let synth_result = kokoro_engine
-                    .synthesize(chunk, &selected_voice, tts_speed)
-                    .map_err(|e| format!("TTS synthesis failed: {}", e));
-
-                // Put the engine back, unless the model was unloaded or
-                // reloaded meanwhile; then this stale engine is dropped.
-                lock_slot(&engine).give_back(kokoro_engine, load_epoch);
+                // Synthesize WITHOUT holding the mutex lock. The closure owns the
+                // engine, so a panic drops it instead of leaving it half-updated.
+                let synth_outcome = catch_engine_panic(|| {
+                    let mut kokoro_engine = kokoro_engine;
+                    let result = kokoro_engine.synthesize(chunk, &selected_voice, tts_speed);
+                    (kokoro_engine, result)
+                });
+                let synth_result = match synth_outcome {
+                    Ok((kokoro_engine, result)) => {
+                        // Put the engine back, unless the model was unloaded or
+                        // reloaded meanwhile; then this stale engine is dropped.
+                        lock_slot(&engine).give_back(kokoro_engine, load_epoch);
+                        result.map_err(|e| format!("TTS synthesis failed: {}", e))
+                    }
+                    Err(EnginePanicked) => {
+                        // The next request loads the model again.
+                        if lock_slot(&engine).unload_lost_engine(load_epoch) {
+                            *loaded_model_id.lock().unwrap() = None;
+                            emit_model_state(&app_handle, "unloaded", None);
+                        }
+                        Err("The speech engine crashed. Try again.".to_string())
+                    }
+                };
 
                 let synth_elapsed_secs = synth_start.elapsed().as_secs_f32();
 
@@ -998,6 +1034,29 @@ impl<E> EngineSlot<E> {
             false
         }
     }
+
+    /// Unloads the model if its engine, taken out under `epoch`, was lost to a
+    /// panic. Returns whether it was unloaded: a model unloaded or reloaded
+    /// meanwhile is left as it is.
+    fn unload_lost_engine(&mut self, epoch: u64) -> bool {
+        if matches!(self.state, SlotState::InUse) && self.epoch == epoch {
+            self.unload();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// A speech engine call panicked. The cause is already logged.
+#[derive(Debug)]
+struct EnginePanicked;
+
+/// Runs a speech engine call, so that a panic inside it fails the call and not
+/// the thread. `call` must own any engine it changes: a panic can leave the
+/// engine half-updated, so it must not be used again.
+fn catch_engine_panic<T>(call: impl FnOnce() -> T) -> std::result::Result<T, EnginePanicked> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).map_err(|_| EnginePanicked)
 }
 
 /// Locks the slot. The slot's fields stay consistent after a panic, so a
@@ -1352,13 +1411,14 @@ const OVERLAY_TICK: Duration = Duration::from_millis(50);
 #[cfg(test)]
 mod tests {
     use super::{
-        caption_pages, engine_is_loaded, loaded_voices, normalize_kokoro_language_code,
-        request_is_active, select_kokoro_voice_for_text, select_voice_for_language,
-        sentence_language, split_for_playback, take_engine_for_active_request, EngineSlot,
-        TakeEngine, CAPTION_MAX_CHARS, FIRST_CHUNK_MAX_CHARS,
+        caption_pages, catch_engine_panic, engine_is_loaded, loaded_voices,
+        normalize_kokoro_language_code, request_is_active, select_kokoro_voice_for_text,
+        select_voice_for_language, sentence_language, split_for_playback,
+        take_engine_for_active_request, EnginePanicked, EngineSlot, LoadingGuard, TakeEngine,
+        CAPTION_MAX_CHARS, FIRST_CHUNK_MAX_CHARS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Condvar, Mutex};
     use std::thread;
     use std::time::Duration;
 
@@ -1782,6 +1842,74 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         assert!(slot.take().is_none(), "new engine is still in use");
         assert!(slot.give_back(new, new_epoch));
         assert!(matches!(slot.take(), Some(("new", _))));
+    }
+
+    #[test]
+    fn a_panic_while_loading_wakes_waiting_requests() {
+        let is_loading = Arc::new(Mutex::new(true));
+        let condvar = Arc::new(Condvar::new());
+        let loading_guard = LoadingGuard {
+            is_loading: Arc::clone(&is_loading),
+            condvar: Arc::clone(&condvar),
+        };
+
+        // The lock is held until the wait starts, so the guard can't clear the
+        // flag before then.
+        let loading = is_loading.lock().unwrap();
+        let loader = thread::spawn(move || {
+            let _loading_guard = loading_guard;
+            panic!("loader bug");
+        });
+        let (loading, wait) = condvar
+            .wait_timeout_while(loading, Duration::from_secs(5), |loading| *loading)
+            .unwrap();
+
+        assert!(!wait.timed_out(), "the waiting request should be woken");
+        assert!(!*loading);
+        assert!(loader.join().is_err());
+    }
+
+    #[test]
+    fn engine_call_without_a_panic_returns_its_result() {
+        assert!(matches!(catch_engine_panic(|| "audio"), Ok("audio")));
+    }
+
+    #[test]
+    fn engine_panic_is_caught_and_drops_the_engine() {
+        let engine = Arc::new(());
+        let engine_in_call = Arc::clone(&engine);
+
+        let outcome = catch_engine_panic(move || {
+            let _engine = engine_in_call;
+            panic!("engine bug");
+        });
+
+        assert!(matches!(outcome, Err(EnginePanicked)));
+        assert_eq!(Arc::strong_count(&engine), 1, "the engine is dropped");
+    }
+
+    #[test]
+    fn losing_the_engine_unloads_the_model_so_it_can_load_again() {
+        let mut slot = loaded_slot("engine");
+        let (_lost, epoch) = slot.take().expect("engine should be free");
+
+        assert!(slot.unload_lost_engine(epoch));
+        assert!(!slot.is_loaded());
+
+        slot.load("new", vec!["af_heart".to_string()]);
+        assert!(matches!(slot.take(), Some(("new", _))));
+    }
+
+    #[test]
+    fn losing_a_stale_engine_keeps_the_new_model() {
+        let mut slot = loaded_slot("old");
+        let (_lost, old_epoch) = slot.take().expect("old engine should be free");
+        slot.unload();
+        slot.load("new", vec!["af_heart".to_string()]);
+        let (new, new_epoch) = slot.take().expect("new engine should be free");
+
+        assert!(!slot.unload_lost_engine(old_epoch));
+        assert!(slot.give_back(new, new_epoch));
     }
 
     #[test]
