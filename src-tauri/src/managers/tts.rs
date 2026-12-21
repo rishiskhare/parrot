@@ -63,7 +63,6 @@ struct ActiveSink {
 
 pub struct TTSManager {
     engine: SharedEngineSlot,
-    loaded_model_id: Arc<Mutex<Option<String>>>,
     app_handle: AppHandle,
     model_manager: Arc<ModelManager>,
     is_loading: Arc<Mutex<bool>>,
@@ -229,12 +228,10 @@ impl TTSManager {
         let current_sink = Arc::new(Mutex::new(None));
         let last_activity = Arc::new(AtomicU64::new(now_ms()));
         let shutdown_signal = Arc::new(AtomicBool::new(false));
-        let loaded_model_id = Arc::new(Mutex::new(None));
 
         // Spawn idle watcher thread
         {
             let engine_clone = Arc::clone(&engine);
-            let loaded_model_id_clone = Arc::clone(&loaded_model_id);
             let app_handle_clone = app_handle.clone();
             let last_activity_clone = Arc::clone(&last_activity);
             let shutdown_signal_clone = Arc::clone(&shutdown_signal);
@@ -268,10 +265,14 @@ impl TTSManager {
                         let now = now_ms();
 
                         if now.saturating_sub(last) > limit_seconds * 1000 {
-                            let is_loaded = engine_is_loaded(&engine_clone);
-                            if is_loaded {
-                                lock_slot(&engine_clone).unload();
-                                *loaded_model_id_clone.lock().unwrap() = None;
+                            // Checked and unloaded under one lock.
+                            let unloaded = {
+                                let mut slot = lock_slot(&engine_clone);
+                                let was_loaded = slot.is_loaded();
+                                slot.unload();
+                                was_loaded
+                            };
+                            if unloaded {
                                 emit_model_state(&app_handle_clone, "unloaded", None);
                                 info!("TTS model unloaded due to inactivity");
                             }
@@ -284,7 +285,6 @@ impl TTSManager {
 
         Ok(Self {
             engine,
-            loaded_model_id,
             app_handle: app_handle.clone(),
             model_manager,
             is_loading,
@@ -367,7 +367,6 @@ impl TTSManager {
         let engine = Arc::clone(&self.engine);
         let app_handle = self.app_handle.clone();
         let model_manager = Arc::clone(&self.model_manager);
-        let loaded_model_id = Arc::clone(&self.loaded_model_id);
         let espeak_ng_path = self.espeak_ng_path.clone();
         let espeak_ng_data_path = self.espeak_ng_data_path.clone();
 
@@ -419,8 +418,7 @@ impl TTSManager {
 
             let install = |model_id: &str, outcome: Result<(TtsEngine, Vec<Voice>), String>| {
                 let (loaded, voices) = outcome?;
-                lock_slot(&engine).load(loaded, voices);
-                *loaded_model_id.lock().unwrap() = Some(model_id.to_string());
+                lock_slot(&engine).load(loaded, voices, model_id.to_string());
                 Ok::<_, String>(model_id.to_string())
             };
 
@@ -518,17 +516,12 @@ impl TTSManager {
 
     /// Returns the loaded model's id, `None` when nothing is loaded.
     pub fn get_current_model(&self) -> Option<String> {
-        if self.is_model_loaded() {
-            self.loaded_model_id.lock().unwrap().clone()
-        } else {
-            None
-        }
+        lock_slot(&self.engine).model_id.clone()
     }
 
     /// Unload the engine from memory and emit a model-state-changed event.
     pub fn unload_model(&self) {
         lock_slot(&self.engine).unload();
-        *self.loaded_model_id.lock().unwrap() = None;
         emit_model_state(&self.app_handle, "unloaded", None);
         info!("TTS model unloaded");
     }
@@ -578,7 +571,6 @@ impl TTSManager {
         self.last_activity.store(now_ms(), Ordering::Relaxed);
 
         let engine = Arc::clone(&self.engine);
-        let loaded_model_id = Arc::clone(&self.loaded_model_id);
         let is_loading = Arc::clone(&self.is_loading);
         let condvar = Arc::clone(&self.loading_condvar);
         let generation = Arc::clone(&self.generation);
@@ -793,8 +785,8 @@ impl TTSManager {
                     }
                     Err(EnginePanicked) => {
                         // The next request loads the model again.
-                        if lock_slot(&engine).unload_lost_engine(load_epoch) {
-                            *loaded_model_id.lock().unwrap() = None;
+                        let unloaded = lock_slot(&engine).unload_lost_engine(load_epoch);
+                        if unloaded {
                             emit_model_state(&app_handle, "unloaded", None);
                         }
                         Err("The speech engine crashed. Try again.".to_string())
@@ -1175,13 +1167,16 @@ enum SlotState<E> {
     InUse,
 }
 
-/// Holds the loaded engine and the voices it offers. A request takes the
-/// engine out while it synthesizes, and the model still counts as loaded.
-/// Each load gets a new epoch: an engine given back after the model was
-/// unloaded or reloaded is dropped, so it never replaces a newer engine.
+/// Holds the loaded engine, its model's ID and the voices it offers. A request
+/// takes the engine out while it synthesizes, and the model still counts as
+/// loaded. Each load gets a new epoch: an engine given back after the model
+/// was unloaded or reloaded is dropped, so it never replaces a newer engine.
 struct EngineSlot<E> {
     state: SlotState<E>,
     epoch: u64,
+    /// The loaded model's ID. It changes with the engine under the same lock,
+    /// so the two always agree.
+    model_id: Option<String>,
     voices: Vec<Voice>,
 }
 
@@ -1190,6 +1185,7 @@ impl<E> EngineSlot<E> {
         Self {
             state: SlotState::Unloaded,
             epoch: 0,
+            model_id: None,
             voices: Vec::new(),
         }
     }
@@ -1198,14 +1194,16 @@ impl<E> EngineSlot<E> {
         !matches!(self.state, SlotState::Unloaded)
     }
 
-    fn load(&mut self, engine: E, voices: Vec<Voice>) {
+    fn load(&mut self, engine: E, voices: Vec<Voice>, model_id: String) {
         self.epoch += 1;
         self.state = SlotState::Ready(engine);
+        self.model_id = Some(model_id);
         self.voices = voices;
     }
 
     fn unload(&mut self) {
         self.state = SlotState::Unloaded;
+        self.model_id = None;
         self.voices.clear();
     }
 
@@ -1700,7 +1698,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
     /// A slot with a loaded stand-in engine and one voice.
     fn loaded_slot(engine: &'static str) -> EngineSlot<&'static str> {
         let mut slot = EngineSlot::new();
-        slot.load(engine, vec![stand_in_voice()]);
+        slot.load(engine, vec![stand_in_voice()], engine.to_string());
         slot
     }
 
@@ -1824,7 +1822,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         let (old, old_epoch) = slot.take().expect("old engine should be free");
 
         slot.unload();
-        slot.load("new", vec![stand_in_voice()]);
+        slot.load("new", vec![stand_in_voice()], "new".to_string());
         // A new request takes the new engine before the old one comes back.
         let (new, new_epoch) = slot.take().expect("new engine should be free");
 
@@ -2038,9 +2036,20 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
 
         assert!(slot.unload_lost_engine(epoch));
         assert!(!slot.is_loaded());
+        assert_eq!(slot.model_id, None);
 
-        slot.load("new", vec![stand_in_voice()]);
+        slot.load("new", vec![stand_in_voice()], "new".to_string());
         assert!(matches!(slot.take(), Some(("new", _))));
+    }
+
+    #[test]
+    fn the_model_id_stays_while_a_request_synthesizes() {
+        let mut slot = loaded_slot("engine");
+        let _in_use = slot.take().expect("engine should be free");
+        assert_eq!(slot.model_id.as_deref(), Some("engine"));
+
+        slot.unload();
+        assert_eq!(slot.model_id, None);
     }
 
     #[test]
@@ -2048,10 +2057,11 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         let mut slot = loaded_slot("old");
         let (_lost, old_epoch) = slot.take().expect("old engine should be free");
         slot.unload();
-        slot.load("new", vec![stand_in_voice()]);
+        slot.load("new", vec![stand_in_voice()], "new".to_string());
         let (new, new_epoch) = slot.take().expect("new engine should be free");
 
         assert!(!slot.unload_lost_engine(old_epoch));
+        assert_eq!(slot.model_id.as_deref(), Some("new"));
         assert!(slot.give_back(new, new_epoch));
     }
 
