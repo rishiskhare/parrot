@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::num::NonZero;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex, TryLockError};
+use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
@@ -540,7 +540,7 @@ impl TTSManager {
     /// Pause/resume active speech.
     /// Returns `true` when playback is paused, `false` when resumed.
     pub fn toggle_pause(&self) -> Result<bool> {
-        let sink_guard = self.current_sink.lock().unwrap();
+        let sink_guard = lock_sink(&self.current_sink);
         let Some(active_sink) = sink_guard.as_ref() else {
             return Err(anyhow!("No active TTS playback"));
         };
@@ -685,7 +685,7 @@ impl TTSManager {
             let shared_sink = Arc::new(player);
 
             {
-                let mut sink_guard = current_sink.lock().unwrap();
+                let mut sink_guard = lock_sink(&current_sink);
                 if !request_is_active(&generation, &active_request, request_id) {
                     return;
                 }
@@ -982,10 +982,8 @@ impl TTSManager {
         self.active_request.store(0, Ordering::SeqCst);
         self.set_lifecycle_state(TtsLifecycleState::Idle);
 
-        if let Ok(mut sink_guard) = self.current_sink.lock() {
-            if let Some(active_sink) = sink_guard.take() {
-                active_sink.sink.stop();
-            }
+        if let Some(active_sink) = lock_sink(&self.current_sink).take() {
+            active_sink.sink.stop();
         }
 
         end_speech_ui(&self.app_handle);
@@ -1374,16 +1372,18 @@ fn clear_active_request_if_owned(active_request: &Arc<AtomicU64>, request_id: u6
     let _ = active_request.compare_exchange(request_id, 0, Ordering::SeqCst, Ordering::SeqCst);
 }
 
-fn clear_sink_if_owned_by_request(current_sink: &Arc<Mutex<Option<ActiveSink>>>, request_id: u64) {
-    if let Ok(mut sink_guard) = current_sink.lock() {
-        let is_owned = sink_guard
-            .as_ref()
-            .map(|active_sink| active_sink.request_id == request_id)
-            .unwrap_or(false);
-        if !is_owned {
-            return;
-        }
+/// Locks the playing sink. Taking or replacing it can't leave it half-updated,
+/// so a poisoned lock is recovered.
+fn lock_sink(current_sink: &Mutex<Option<ActiveSink>>) -> MutexGuard<'_, Option<ActiveSink>> {
+    current_sink.lock().unwrap_or_else(|p| p.into_inner())
+}
 
+fn clear_sink_if_owned_by_request(current_sink: &Arc<Mutex<Option<ActiveSink>>>, request_id: u64) {
+    let mut sink_guard = lock_sink(current_sink);
+    if sink_guard
+        .as_ref()
+        .is_some_and(|active_sink| active_sink.request_id == request_id)
+    {
         if let Some(active_sink) = sink_guard.take() {
             active_sink.sink.stop();
         }
