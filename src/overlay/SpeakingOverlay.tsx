@@ -2,7 +2,7 @@ import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
 import { ChevronDown, Pause, Play, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, type ModelInfo } from "@/bindings";
 import { formatSpeed, TTS_SPEEDS } from "@/lib/utils/ttsSpeed";
@@ -60,12 +60,21 @@ export default function SpeakingOverlay() {
   const [text, setText] = useState("");
   const [paused, setPaused] = useState(false);
   const [readSettings, setReadSettings] = useState<ReadSettings | null>(null);
+  const latestRefresh = useRef(0);
+
+  // Reloads can overlap and finish out of order, so only the newest one is
+  // shown.
+  const refreshReadSettings = useCallback(async () => {
+    const refresh = ++latestRefresh.current;
+    const settings = await loadReadSettings();
+    if (refresh === latestRefresh.current) setReadSettings(settings);
+  }, []);
 
   useEffect(() => {
     const listeners: Promise<UnlistenFn>[] = [
       listen<ShowPayload>("show-overlay", ({ payload }) => {
         // The settings can change in the main window while the overlay is hidden.
-        void loadReadSettings().then(setReadSettings);
+        void refreshReadSettings();
         setState(payload.state);
         if (payload.state === "processing") {
           setPaused(false);
@@ -79,13 +88,13 @@ export default function SpeakingOverlay() {
       listen<boolean>("tts-pause-state", ({ payload }) => setPaused(payload)),
       // The speed or model can change in the main window during a read.
       listen("settings-changed", () => {
-        void loadReadSettings().then(setReadSettings);
+        void refreshReadSettings();
       }),
     ];
     return () => {
       listeners.forEach((listener) => listener.then((unlisten) => unlisten()));
     };
-  }, []);
+  }, [refreshReadSettings]);
 
   const togglePause = async () => {
     const result = await commands.toggleTtsPause();
@@ -97,12 +106,12 @@ export default function SpeakingOverlay() {
   // change failed.
   const chooseSpeed = async (speed: number) => {
     await commands.changeTtsSpeedSetting(speed);
-    setReadSettings(await loadReadSettings());
+    await refreshReadSettings();
   };
 
   const chooseModel = async (modelId: string) => {
     await commands.setActiveModel(modelId);
-    setReadSettings(await loadReadSettings());
+    await refreshReadSettings();
   };
 
   const speaking = state === "speaking";
