@@ -79,11 +79,35 @@ pub struct TTSManager {
     espeak_ng_data_path: Option<PathBuf>,
 }
 
+/// The text of a read, and whether it is already normalized for speech.
+/// Normalizing twice can change the text, for example by reading a code span
+/// kept as text the first time as an HTML tag the second time.
+#[derive(Debug, Clone, PartialEq)]
+enum SpeechText {
+    Raw(String),
+    Normalized(String),
+}
+
+impl SpeechText {
+    fn as_str(&self) -> &str {
+        match self {
+            SpeechText::Raw(text) | SpeechText::Normalized(text) => text,
+        }
+    }
+
+    fn normalized(&self) -> String {
+        match self {
+            SpeechText::Raw(text) => normalize_text_for_tts(text),
+            SpeechText::Normalized(text) => text.clone(),
+        }
+    }
+}
+
 /// The text of the latest read and where its playback is, so a settings
 /// change can restart the read from the sentence that is playing.
 struct CurrentRead {
     request_id: u64,
-    text: String,
+    text: SpeechText,
     /// The sentences to play, once the text is split.
     chunks: Option<Arc<Vec<String>>>,
     /// Index in `chunks` of the sentence playing now.
@@ -93,11 +117,11 @@ struct CurrentRead {
 impl CurrentRead {
     /// The text from the sentence playing now to the end, or all of it before
     /// the text is split.
-    fn remaining_text(&self) -> String {
+    fn remaining_text(&self) -> SpeechText {
         match &self.chunks {
             Some(chunks) => {
                 let playing = self.playing.load(Ordering::SeqCst).min(chunks.len());
-                chunks[playing..].join(" ")
+                SpeechText::Normalized(chunks[playing..].join(" "))
             }
             None => self.text.clone(),
         }
@@ -439,7 +463,7 @@ impl TTSManager {
                 .as_ref()
                 .filter(|read| active_request != 0 && read.request_id == active_request)
                 .map(CurrentRead::remaining_text)
-                .filter(|text| !text.trim().is_empty())
+                .filter(|text| !text.as_str().trim().is_empty())
         };
         let Some(text) = remaining else {
             apply();
@@ -457,12 +481,12 @@ impl TTSManager {
         }
         apply();
 
-        let Some(request_id) = request_id.filter(|&id| self.is_request_active(id)) else {
-            info!("Not restarting the read, because it was stopped or replaced");
+        let Some(request_id) = request_id else {
+            info!("Not restarting the read, because another read started");
             return;
         };
         info!("Restarting the read with the changed setting");
-        self.speak(text, request_id);
+        self.speak_text(text, request_id);
     }
 
     pub fn is_model_loaded(&self) -> bool {
@@ -546,6 +570,10 @@ impl TTSManager {
 
     /// Synthesize and play for a previously-started request.
     pub fn speak(&self, text: String, request_id: u64) {
+        self.speak_text(SpeechText::Raw(text), request_id);
+    }
+
+    fn speak_text(&self, text: SpeechText, request_id: u64) {
         // Record activity timestamp for idle watcher
         self.last_activity.store(now_ms(), Ordering::Relaxed);
 
@@ -560,12 +588,21 @@ impl TTSManager {
         let app_handle = self.app_handle.clone();
         let current_read = Arc::clone(&self.current_read);
         let playing = Arc::new(AtomicUsize::new(0));
-        *current_read.lock().unwrap_or_else(|p| p.into_inner()) = Some(CurrentRead {
-            request_id,
-            text: text.clone(),
-            chunks: None,
-            playing: Arc::clone(&playing),
-        });
+        {
+            // Checked under the lock, so a stale request can't replace the
+            // entry of a newer read. Whatever ended the request cleaned up.
+            let mut current = current_read.lock().unwrap_or_else(|p| p.into_inner());
+            if !request_is_active(&generation, &active_request, request_id) {
+                debug!("Not starting request {request_id}, because it is no longer active");
+                return;
+            }
+            *current = Some(CurrentRead {
+                request_id,
+                text: text.clone(),
+                chunks: None,
+                playing: Arc::clone(&playing),
+            });
+        }
 
         thread::spawn(move || {
             let started_at = Instant::now();
@@ -611,11 +648,11 @@ impl TTSManager {
 
             let tts_settings = get_settings(&app_handle);
             let tts_speed = tts_settings.tts_speed;
-            let normalized_text = normalize_text_for_tts(&text);
+            let normalized_text = text.normalized();
 
             debug!(
                 "Prepared {} input chars into {} chars for TTS",
-                text.len(),
+                text.as_str().len(),
                 normalized_text.len()
             );
 
@@ -918,7 +955,7 @@ impl TTSManager {
                     if let Some(history_manager) = app_handle.try_state::<Arc<HistoryManager>>() {
                         if let Err(e) = history_manager.save_synthesis(
                             collected_samples,
-                            text.clone(),
+                            text.as_str().to_string(),
                             collected_sample_rate,
                         ) {
                             error!("Failed to save TTS history entry: {}", e);
@@ -1466,8 +1503,8 @@ mod tests {
     use super::{
         caption_pages, catch_engine_panic, claim_request, engine_is_loaded, load_selected,
         loaded_voices, request_is_active, split_for_playback, take_engine_for_active_request,
-        CurrentRead, EnginePanicked, EngineSlot, LoadingGuard, TakeEngine, CAPTION_MAX_CHARS,
-        FIRST_CHUNK_MAX_CHARS,
+        CurrentRead, EnginePanicked, EngineSlot, LoadingGuard, SpeechText, TakeEngine,
+        CAPTION_MAX_CHARS, FIRST_CHUNK_MAX_CHARS,
     };
     use crate::model_families::{Voice, VoiceGender};
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -2018,13 +2055,25 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         assert!(slot.give_back(new, new_epoch));
     }
 
-    fn read_at(chunks: Option<&[&str]>, playing: usize) -> CurrentRead {
+    fn read_of(text: SpeechText, chunks: Option<&[&str]>, playing: usize) -> CurrentRead {
         CurrentRead {
             request_id: 1,
-            text: "First. Second. Third.".to_string(),
+            text,
             chunks: chunks.map(|chunks| Arc::new(chunks.iter().map(|c| c.to_string()).collect())),
             playing: Arc::new(AtomicUsize::new(playing)),
         }
+    }
+
+    fn read_at(chunks: Option<&[&str]>, playing: usize) -> CurrentRead {
+        read_of(
+            SpeechText::Raw("First. Second. Third.".to_string()),
+            chunks,
+            playing,
+        )
+    }
+
+    fn normalized(text: &str) -> SpeechText {
+        SpeechText::Normalized(text.to_string())
     }
 
     #[test]
@@ -2032,20 +2081,38 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         let chunks: &[&str] = &["First.", "Second.", "Third."];
         assert_eq!(
             read_at(Some(chunks), 0).remaining_text(),
-            "First. Second. Third."
+            normalized("First. Second. Third.")
         );
-        assert_eq!(read_at(Some(chunks), 1).remaining_text(), "Second. Third.");
-        assert_eq!(read_at(Some(chunks), 2).remaining_text(), "Third.");
+        assert_eq!(
+            read_at(Some(chunks), 1).remaining_text(),
+            normalized("Second. Third.")
+        );
+        assert_eq!(
+            read_at(Some(chunks), 2).remaining_text(),
+            normalized("Third.")
+        );
     }
 
     #[test]
     fn a_restart_before_the_text_is_split_reads_all_of_it() {
-        assert_eq!(read_at(None, 0).remaining_text(), "First. Second. Third.");
+        assert_eq!(
+            read_at(None, 0).remaining_text(),
+            SpeechText::Raw("First. Second. Third.".to_string())
+        );
+    }
+
+    #[test]
+    fn a_restart_before_a_restarted_read_is_split_keeps_it_normalized() {
+        let read = read_of(normalized("Second. Third."), None, 0);
+        assert_eq!(read.remaining_text(), normalized("Second. Third."));
     }
 
     #[test]
     fn a_restart_past_the_last_sentence_reads_nothing() {
-        assert_eq!(read_at(Some(&["First."]), 5).remaining_text(), "");
+        assert_eq!(
+            read_at(Some(&["First."]), 5).remaining_text(),
+            normalized("")
+        );
     }
 
     #[test]
