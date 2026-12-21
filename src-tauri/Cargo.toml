@@ -11,6 +11,16 @@ default-run = "parrot"
 [profile.dev]
 incremental = true # Compile your binary in smaller steps.
 
+# Phonon's speech engine and the crates it calls are Rust code. With
+# optimizations off, or with debug assertions and overflow checks on, they
+# speak too slowly to use, so debug builds compile every dependency as a
+# release build would. Parrot's own code keeps its debug settings, so it
+# still builds quickly and catches its own bugs.
+[profile.dev.package."*"]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [lib]
@@ -68,6 +78,8 @@ specta = "=2.0.0-rc.22"
 specta-typescript = "0.0.9"
 tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
 tauri-plugin-dialog = "2.8.4"
+ptts = { version = "=0.10.0", features = ["hf"] }
+xn = "=0.2.16"
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.3"
@@ -98,4 +110,4 @@ gtk = "0.18"
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+panic = "unwind" # lets a speech engine panic be caught and shown as an error

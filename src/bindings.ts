@@ -45,9 +45,9 @@ async changeSelectedLanguageSetting(language: string) : Promise<Result<null, str
     else return { status: "error", error: e  as any };
 }
 },
-async changeKokoroVoiceSetting(voice: string | null) : Promise<Result<null, string>> {
+async changeSelectedVoicesSetting(voices: Partial<{ [key in string]: string }>) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("change_kokoro_voice_setting", { voice }) };
+    return { status: "ok", data: await TAURI_INVOKE("change_selected_voices_setting", { voices }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -216,9 +216,9 @@ async getAvailableModels() : Promise<Result<ModelInfo[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getKokoroVoices() : Promise<Result<string[], string>> {
+async getVoices() : Promise<Result<Voice[], string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_kokoro_voices") };
+    return { status: "ok", data: await TAURI_INVOKE("get_voices") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -367,10 +367,14 @@ async updateHistoryRetentionPeriod(period: string) : Promise<Result<null, string
 
 /** user-defined types **/
 
-export type AppSettings = { bindings: Partial<{ [key in string]: ShortcutBinding }>; start_hidden?: boolean; autostart_enabled?: boolean; update_checks_enabled?: boolean; selected_model?: string; selected_output_device?: string | null; selected_language?: string; selected_kokoro_voice?: string | null; overlay_position?: OverlayPosition; log_level?: LogLevel; model_unload_timeout?: ModelUnloadTimeout; history_limit?: number; history_retention_period?: HistoryRetentionPeriod; show_tray_icon?: boolean; tts_speed?: number }
+export type AppSettings = { bindings: Partial<{ [key in string]: ShortcutBinding }>; start_hidden?: boolean; autostart_enabled?: boolean; update_checks_enabled?: boolean; selected_model?: string; selected_output_device?: string | null; selected_language?: string; 
+/**
+ * Voice ID chosen for each model ID. A model without an entry uses Auto.
+ */
+selected_voices?: Partial<{ [key in string]: string }>; overlay_position?: OverlayPosition; log_level?: LogLevel; model_unload_timeout?: ModelUnloadTimeout; history_limit?: number; history_retention_period?: HistoryRetentionPeriod; show_tray_icon?: boolean; tts_speed?: number }
 export type AudioDevice = { index: string; name: string; is_default: boolean }
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
-export type EngineType = "Kokoro"
+export type EngineType = "Kokoro" | "Phonon"
 export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; text: string }
 export type HistoryRetentionPeriod = "never" | "preserve_limit" | "days3" | "weeks2" | "months3"
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
@@ -403,7 +407,7 @@ export type ModelInfo = { id: string; name: string; description: string;
 /**
  * Directory name under the models directory.
  */
-filename: string; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; engine_type: EngineType; accuracy_score: number; speed_score: number; is_recommended: boolean; supported_languages: string[]; 
+filename: string; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; engine_type: EngineType; naturalness_score: number; speed_score: number; is_recommended: boolean; supported_languages: string[]; 
 /**
  * The files that make up the model, each downloaded into the model directory.
  */
@@ -411,6 +415,23 @@ components: ModelComponent[] }
 export type ModelUnloadTimeout = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1" | "sec_5"
 export type OverlayPosition = "none" | "bottom"
 export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
+/**
+ * A voice a model can speak with.
+ */
+export type Voice = { 
+/**
+ * What the engine and the settings call it.
+ */
+id: string; 
+/**
+ * What the user sees.
+ */
+name: string; 
+/**
+ * BCP 47 tag of the language it speaks, e.g. "en-US".
+ */
+language: string; gender: VoiceGender }
+export type VoiceGender = "Female" | "Male"
 
 /** tauri-specta globals **/
 

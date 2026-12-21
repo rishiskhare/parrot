@@ -2,7 +2,8 @@
 //! the shortcut backends and Unix signals can't race each other.
 
 use crate::actions::speak_selection;
-use log::{error, warn};
+use log::warn;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 
@@ -14,18 +15,15 @@ impl ActionCoordinator {
     pub fn new(app: tauri::AppHandle) -> Self {
         let (tx, rx) = mpsc::channel::<bool>();
         thread::spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                // Key repeat sends more presses while the key is held; only the first counts.
-                let mut held = false;
-                while let Ok(is_pressed) = rx.recv() {
-                    if is_pressed && !held {
-                        speak_selection(&app);
-                    }
-                    held = is_pressed;
+            // Key repeat sends more presses while the key is held; only the first counts.
+            let mut held = false;
+            while let Ok(is_pressed) = rx.recv() {
+                if is_pressed && !held {
+                    // Caught per press, so the shortcut keeps working after a
+                    // panic. The panic hook logs its cause.
+                    let _ = catch_unwind(AssertUnwindSafe(|| speak_selection(&app)));
                 }
-            }));
-            if let Err(e) = result {
-                error!("Shortcut coordinator panicked: {e:?}");
+                held = is_pressed;
             }
         });
         Self { tx }

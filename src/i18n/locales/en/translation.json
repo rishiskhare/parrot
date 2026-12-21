@@ -11,7 +11,7 @@
     "recommended": "Recommended",
     "downloadFailed": "Download failed. Please try again.",
     "modelCard": {
-      "accuracy": "accuracy",
+      "naturalness": "naturalness",
       "speed": "speed"
     },
     "errors": {
@@ -67,9 +67,9 @@
     "howToUseStep2": "Press <shortcut /> to read aloud",
     "modelSettings": {
       "title": "{{model}} Settings",
-      "kokoroVoice": {
+      "voice": {
         "title": "Voice",
-        "description": "Select which Kokoro voice to use. Auto follows the language setting.",
+        "description": "Select which voice to use. Auto follows the language setting.",
         "auto": "Auto (By Language)"
       }
     },
@@ -105,7 +105,7 @@
       "yourModels": "Downloaded Models",
       "availableModels": "Available to Download",
       "deleteConfirm": "Are you sure you want to delete {{modelName}}? You will need to download it again to use it.",
-      "deleteActiveConfirm": "{{modelName}} is your active model. Deleting it will stop speech until you select a new model. Are you sure?",
+      "deleteActiveConfirm": "{{modelName}} is your active model. If you delete it, Parrot switches to another downloaded model. If there isn't one, speech stops until you download a model. Are you sure?",
       "deleteTitle": "Delete Model"
     },
     "sound": {
@@ -248,6 +248,8 @@
     "processing": "Processing...",
     "stop": "Stop",
     "pause": "Pause",
-    "resume": "Resume"
+    "resume": "Resume",
+    "speed": "Speed",
+    "model": "Model"
   }
 }

@@ -7,10 +7,12 @@ use log::{error, warn};
 use serde::Serialize;
 use specta::Type;
 use std::collections::HashMap;
-use tauri::AppHandle;
+use std::sync::Arc;
+use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::Shortcut;
 
+use crate::managers::tts::TTSManager;
 use crate::settings::{self, get_settings, ModelUnloadTimeout, OverlayPosition, ShortcutBinding};
 use crate::tray;
 
@@ -270,11 +272,12 @@ pub fn change_selected_language_setting(app: AppHandle, language: String) -> Res
 
 #[tauri::command]
 #[specta::specta]
-pub fn change_kokoro_voice_setting(app: AppHandle, voice: Option<String>) -> Result<(), String> {
+pub fn change_selected_voices_setting(
+    app: AppHandle,
+    voices: HashMap<String, String>,
+) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
-    settings.selected_kokoro_voice = voice
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+    settings.selected_voices = voices;
     settings::write_settings(&app, settings);
     Ok(())
 }
@@ -355,10 +358,21 @@ pub fn change_show_tray_icon_setting(app: AppHandle, enabled: bool) -> Result<()
 
 #[tauri::command]
 #[specta::specta]
-pub fn change_tts_speed_setting(app: AppHandle, speed: f32) -> Result<(), String> {
+pub fn change_tts_speed_setting(
+    app: AppHandle,
+    tts_manager: State<'_, Arc<TTSManager>>,
+    speed: f32,
+) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
-    settings.tts_speed = speed.clamp(0.5, 2.0);
-    settings::write_settings(&app, settings);
+    let speed = speed.clamp(0.5, 2.0);
+    if settings.tts_speed == speed {
+        return Ok(());
+    }
+    // A read in progress continues at the new speed from the sentence playing.
+    tts_manager.restart_read(|| {
+        settings.tts_speed = speed;
+        settings::write_settings(&app, settings);
+    });
     Ok(())
 }
 

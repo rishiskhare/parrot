@@ -123,15 +123,15 @@ const ModelCard: React.FC<ModelCardProps> = ({
             {model.description}
           </p>
         </div>
-        {(model.accuracy_score > 0 || model.speed_score > 0) && (
+        {(model.naturalness_score > 0 || model.speed_score > 0) && (
           <div className="hidden sm:grid grid-cols-[auto_4rem] items-center gap-x-2 gap-y-1 ml-4 shrink-0">
             <p className="text-xs text-text/60 text-right whitespace-nowrap">
-              {t("onboarding.modelCard.accuracy")}
+              {t("onboarding.modelCard.naturalness")}
             </p>
             <div className="h-1.5 bg-mid-gray/20 rounded-full overflow-hidden">
               <div
                 className="h-full bg-logo-primary rounded-full"
-                style={{ width: `${model.accuracy_score * 100}%` }}
+                style={{ width: `${model.naturalness_score * 100}%` }}
               />
             </div>
             <p className="text-xs text-text/60 text-right whitespace-nowrap">

@@ -330,9 +330,9 @@ By contributing to Parrot, you agree that your contributions will be licensed un
 
 Each kind of model lives in its own folder in `src-tauri/src/model_families/`; `kokoro/` is the example. To add one:
 
-1. Add `src-tauri/src/model_families/<family>/` with an engine that implements `SpeechEngine` (list voices, synthesize text to a `SynthesisResult`) and a `ModelFamily` whose `load` returns it.
+1. Add `src-tauri/src/model_families/<family>/` with an engine that implements `SpeechEngine` (list its `Voice`s with each language's default first, synthesize text to a `SynthesisResult`) and a `ModelFamily` whose `load` returns it.
 2. Add a variant to `EngineType` in `src-tauri/src/managers/model.rs`.
 3. List the family in `FAMILIES` in `src-tauri/src/model_families/mod.rs`.
-4. Add a function like `kokoro_model()` that returns its catalog entry (files, download URLs, SHA-256), and insert it into `available_models` in `ModelManager::new` (`src-tauri/src/managers/model.rs`).
+4. Add a function like `kokoro_model()` that returns its catalog entry (files, download URLs, SHA-256), and add it to `model_catalog()` in `src-tauri/src/managers/model.rs`. The app lists models in that order.
 
-Downloads, playback, history and the Models page then work for the new family without further changes.
+Downloads, playback, history, the voice picker and the Models page then work for the new family without further changes.

@@ -1,5 +1,6 @@
 use crate::managers::model::{ModelInfo, ModelManager};
 use crate::managers::tts::TTSManager;
+use crate::model_families::Voice;
 use crate::settings::{get_settings, write_settings};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -14,9 +15,7 @@ pub async fn get_available_models(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_kokoro_voices(
-    tts_manager: State<'_, Arc<TTSManager>>,
-) -> Result<Vec<String>, String> {
+pub async fn get_voices(tts_manager: State<'_, Arc<TTSManager>>) -> Result<Vec<Voice>, String> {
     tts_manager
         .get_available_voices()
         .map_err(|e| e.to_string())
@@ -37,18 +36,13 @@ pub async fn download_model(
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_model(
-    app_handle: AppHandle,
     model_manager: State<'_, Arc<ModelManager>>,
     tts_manager: State<'_, Arc<TTSManager>>,
     model_id: String,
 ) -> Result<(), String> {
-    // If deleting the active model, clear the setting
-    let settings = get_settings(&app_handle);
-    if settings.selected_model == model_id {
-        let mut settings = get_settings(&app_handle);
-        settings.selected_model = String::new();
-        write_settings(&app_handle, settings);
-    }
+    // Saved first: a load of this model already running checks the selection
+    // when it finishes.
+    model_manager.update_selected_model(Some(&model_id));
 
     // Unload TTS model from memory if it's the one being deleted
     if tts_manager.get_current_model().as_deref() == Some(model_id.as_str()) {
@@ -77,18 +71,20 @@ pub async fn set_active_model(
         return Err(format!("Model not downloaded: {}", model_id));
     }
 
-    // Persist the selection
     let mut settings = get_settings(&app_handle);
-    settings.selected_model = model_id.clone();
-    write_settings(&app_handle, settings);
-
-    // Swap engines if another model is loaded, then preload in the background.
-    if tts_manager.is_model_loaded()
-        && tts_manager.get_current_model().as_deref() != Some(model_id.as_str())
-    {
-        tts_manager.unload_model();
+    if settings.selected_model == model_id {
+        tts_manager.initiate_model_load();
+        return Ok(());
     }
-    tts_manager.initiate_model_load();
+
+    // A read in progress stops before the old model unloads, then continues
+    // with the new one.
+    tts_manager.restart_read(|| {
+        settings.selected_model = model_id;
+        write_settings(&app_handle, settings);
+        // Saved first: a load already running checks the selection when it finishes.
+        tts_manager.initiate_model_load();
+    });
 
     Ok(())
 }

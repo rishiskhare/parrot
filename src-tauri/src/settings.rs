@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use specta::Type;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_store::StoreExt;
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
@@ -178,8 +178,9 @@ pub struct AppSettings {
     pub selected_output_device: Option<String>,
     #[serde(default = "default_selected_language")]
     pub selected_language: String,
+    /// Voice ID chosen for each model ID. A model without an entry uses Auto.
     #[serde(default)]
-    pub selected_kokoro_voice: Option<String>,
+    pub selected_voices: HashMap<String, String>,
     #[serde(default = "default_overlay_position")]
     pub overlay_position: OverlayPosition,
     #[serde(default = "default_log_level")]
@@ -295,7 +296,7 @@ pub fn get_default_settings() -> AppSettings {
         selected_model: "".to_string(),
         selected_output_device: None,
         selected_language: "auto".to_string(),
-        selected_kokoro_voice: None,
+        selected_voices: HashMap::new(),
         overlay_position: default_overlay_position(),
         log_level: default_log_level(),
         model_unload_timeout: ModelUnloadTimeout::Never,
@@ -306,10 +307,26 @@ pub fn get_default_settings() -> AppSettings {
     }
 }
 
-/// Parses stored settings. If the whole object doesn't parse, keeps every
-/// field that does and uses the default for each field that doesn't.
-/// Returns the settings and whether any field was reset.
+/// Parses stored settings, including ones an older version saved. Returns the
+/// settings and whether any field was reset.
 fn parse_settings(stored: &Value) -> (AppSettings, bool) {
+    let (mut settings, repaired) = parse_fields(stored);
+    // Parrot 26.12.3 and earlier saved one voice, for Kokoro. It counts only
+    // until `selected_voices` is saved, so choosing Auto doesn't bring it back.
+    if stored.get("selected_voices").is_none() {
+        let voice = stored.get("selected_kokoro_voice").and_then(Value::as_str);
+        if let Some(voice) = voice {
+            settings
+                .selected_voices
+                .insert("kokoro".to_string(), voice.to_string());
+        }
+    }
+    (settings, repaired)
+}
+
+/// If the whole object doesn't parse, keeps every field that does and uses the
+/// default for each field that doesn't.
+fn parse_fields(stored: &Value) -> (AppSettings, bool) {
     if let Ok(settings) = AppSettings::deserialize(stored) {
         return (settings, false);
     }
@@ -438,6 +455,9 @@ pub fn write_settings(app: &AppHandle, settings: AppSettings) {
 
     let merged = merge_into_stored(store.get("settings"), &settings);
     store.set("settings", merged);
+    // Tells every window to reload, such as the main window after a change
+    // in the overlay.
+    let _ = app.emit("settings-changed", ());
 }
 
 pub fn get_bindings(app: &AppHandle) -> HashMap<String, ShortcutBinding> {
@@ -671,6 +691,54 @@ mod tests {
         let saved = merge_into_stored(Some(stored), &settings);
         assert!(saved["bindings"].get("broken").is_none());
         assert!(!parse_settings(&saved).1);
+    }
+
+    /// Settings as Parrot 26.12.3 saved them.
+    fn stored_with_kokoro_voice(voice: Value) -> Value {
+        let mut stored = stored_defaults();
+        stored.as_object_mut().unwrap().remove("selected_voices");
+        stored["selected_kokoro_voice"] = voice;
+        stored
+    }
+
+    #[test]
+    fn the_old_kokoro_voice_carries_over() {
+        let mut stored = stored_with_kokoro_voice(serde_json::json!("bm_lewis"));
+        let (settings, repaired) = parse_settings(&stored);
+        assert!(!repaired);
+        assert_eq!(settings.selected_voices["kokoro"], "bm_lewis");
+
+        // Also when another setting has to be repaired.
+        stored["overlay_position"] = serde_json::json!("sideways");
+        let (settings, repaired) = parse_settings(&stored);
+        assert!(repaired);
+        assert_eq!(settings.selected_voices["kokoro"], "bm_lewis");
+
+        let auto = stored_with_kokoro_voice(Value::Null);
+        assert!(parse_settings(&auto).0.selected_voices.is_empty());
+    }
+
+    #[test]
+    fn saving_another_setting_first_keeps_the_old_kokoro_voice() {
+        let stored = stored_with_kokoro_voice(serde_json::json!("bm_lewis"));
+        let (mut settings, _) = parse_settings(&stored);
+        settings.tts_speed = 1.5;
+        let saved = merge_into_stored(Some(stored), &settings);
+        assert_eq!(
+            parse_settings(&saved).0.selected_voices["kokoro"],
+            "bm_lewis"
+        );
+    }
+
+    #[test]
+    fn choosing_auto_does_not_bring_the_old_kokoro_voice_back() {
+        let stored = stored_with_kokoro_voice(serde_json::json!("bm_lewis"));
+        let (mut settings, _) = parse_settings(&stored);
+        settings.selected_voices.clear();
+        let saved = merge_into_stored(Some(stored), &settings);
+        assert!(parse_settings(&saved).0.selected_voices.is_empty());
+        // Older versions still find their voice.
+        assert_eq!(saved["selected_kokoro_voice"], "bm_lewis");
     }
 
     #[test]

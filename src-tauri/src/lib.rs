@@ -282,6 +282,14 @@ fn initialize_core_logic(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Release builds unwind, so the app keeps running after a panic and has no
+    // console. Logging each panic, also caught ones, keeps its cause in the log.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("{info}");
+        default_hook(info);
+    }));
+
     // Parse console logging directives from RUST_LOG, falling back to info-level logging
     // when the variable is unset
     let console_filter = build_console_filter();
@@ -292,7 +300,7 @@ pub fn run() {
         shortcut::change_start_hidden_setting,
         shortcut::change_autostart_setting,
         shortcut::change_selected_language_setting,
-        shortcut::change_kokoro_voice_setting,
+        shortcut::change_selected_voices_setting,
         shortcut::change_overlay_position_setting,
         shortcut::change_model_unload_timeout_setting,
         shortcut::suspend_binding,
@@ -312,7 +320,7 @@ pub fn run() {
         commands::initialize_enigo,
         commands::initialize_shortcuts,
         commands::models::get_available_models,
-        commands::models::get_kokoro_voices,
+        commands::models::get_voices,
         commands::models::download_model,
         commands::models::delete_model,
         commands::models::cancel_download,
