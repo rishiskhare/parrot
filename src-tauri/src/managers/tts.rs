@@ -31,9 +31,9 @@ const ENGINE_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(2);
 const CROSSFADE_SAMPLES: usize = 240;
 
 #[derive(Clone, Debug, Serialize)]
-pub struct ModelStateEvent {
-    pub event_type: String,
-    pub error: Option<String>,
+struct ModelStateEvent {
+    event_type: String,
+    error: Option<String>,
 }
 
 /// Tells the frontend the model started loading, loaded, failed or unloaded.
@@ -231,28 +231,28 @@ impl TTSManager {
 
         // Spawn idle watcher thread
         {
-            let engine_clone = Arc::clone(&engine);
-            let app_handle_clone = app_handle.clone();
-            let last_activity_clone = Arc::clone(&last_activity);
-            let shutdown_signal_clone = Arc::clone(&shutdown_signal);
-            let active_request_clone = Arc::clone(&active_request);
+            let engine = Arc::clone(&engine);
+            let app_handle = app_handle.clone();
+            let last_activity = Arc::clone(&last_activity);
+            let shutdown_signal = Arc::clone(&shutdown_signal);
+            let active_request = Arc::clone(&active_request);
 
             thread::spawn(move || {
                 loop {
                     thread::sleep(Duration::from_secs(10));
 
-                    if shutdown_signal_clone.load(Ordering::Relaxed) {
+                    if shutdown_signal.load(Ordering::Relaxed) {
                         break;
                     }
 
                     // Speech in progress counts as activity, so the timeout runs from when
                     // speech last ended and a long read is never unloaded partway through.
-                    if active_request_clone.load(Ordering::SeqCst) != 0 {
-                        last_activity_clone.store(now_ms(), Ordering::Relaxed);
+                    if active_request.load(Ordering::SeqCst) != 0 {
+                        last_activity.store(now_ms(), Ordering::Relaxed);
                         continue;
                     }
 
-                    let settings = get_settings(&app_handle_clone);
+                    let settings = get_settings(&app_handle);
                     let timeout_seconds = settings.model_unload_timeout.to_seconds();
 
                     if let Some(limit_seconds) = timeout_seconds {
@@ -261,19 +261,19 @@ impl TTSManager {
                             continue;
                         }
 
-                        let last = last_activity_clone.load(Ordering::Relaxed);
+                        let last = last_activity.load(Ordering::Relaxed);
                         let now = now_ms();
 
                         if now.saturating_sub(last) > limit_seconds * 1000 {
                             // Checked and unloaded under one lock.
                             let unloaded = {
-                                let mut slot = lock_slot(&engine_clone);
+                                let mut slot = lock_slot(&engine);
                                 let was_loaded = slot.is_loaded();
                                 slot.unload();
                                 was_loaded
                             };
                             if unloaded {
-                                emit_model_state(&app_handle_clone, "unloaded", None);
+                                emit_model_state(&app_handle, "unloaded", None);
                                 info!("TTS model unloaded due to inactivity");
                             }
                         }
@@ -320,8 +320,7 @@ impl TTSManager {
     }
 
     pub fn is_request_active(&self, request_id: u64) -> bool {
-        self.generation.load(Ordering::SeqCst) == request_id
-            && self.active_request.load(Ordering::SeqCst) == request_id
+        request_is_active(&self.generation, &self.active_request, request_id)
     }
 
     pub fn stop_if_request_active(&self, request_id: u64) -> bool {
@@ -614,12 +613,12 @@ impl TTSManager {
                 }
             };
 
-            {
-                let mut loading = lock_loading(&is_loading);
-                while *loading {
-                    loading = condvar.wait(loading).unwrap_or_else(|p| p.into_inner());
-                }
-            }
+            // Waits for a model load to finish, and releases the lock at once.
+            drop(
+                condvar
+                    .wait_while(lock_loading(&is_loading), |loading| *loading)
+                    .unwrap_or_else(|p| p.into_inner()),
+            );
 
             if !request_is_active(&generation, &active_request, request_id) {
                 return;
@@ -701,11 +700,6 @@ impl TTSManager {
                 clear_active_request_if_owned(&active_request, request_id);
                 clear_sink_if_owned_by_request(&current_sink, request_id);
             };
-
-            if !engine_is_loaded(&engine) {
-                fail("The speech model is not loaded. Install model files and try again.");
-                return;
-            }
 
             let chunks = Arc::new(chunks);
             if let Some(read) = current_read
@@ -822,7 +816,7 @@ impl TTSManager {
                 collected_samples.extend_from_slice(&synthesis.samples);
 
                 // Crossfade with the previous chunk's tail to eliminate clicks
-                // at chunk boundaries (10ms @ 24kHz = 240 samples).
+                // at chunk boundaries.
                 let mut samples = synthesis.samples;
                 if let Some(prev_tail) = crossfade_tail.take() {
                     apply_crossfade(&prev_tail, &mut samples);
@@ -931,11 +925,14 @@ impl TTSManager {
                 thread::sleep(Duration::from_millis(10));
             }
 
-            if request_is_active(&generation, &active_request, request_id) {
-                clear_active_request_if_owned(&active_request, request_id);
-                lifecycle_state.store(TtsLifecycleState::Idle as u8, Ordering::SeqCst);
-                clear_sink_if_owned_by_request(&current_sink, request_id);
-                end_speech_ui(&app_handle);
+            if set_idle_and_cleanup_for_request(
+                &generation,
+                &active_request,
+                request_id,
+                &lifecycle_state,
+                &current_sink,
+                &app_handle,
+            ) {
                 info!(
                     "TTS playback finished in {}ms ({:.2}s audio)",
                     started_at.elapsed().as_millis(),
@@ -958,9 +955,6 @@ impl TTSManager {
                 if let Some(manager) = app_handle.try_state::<Arc<TTSManager>>() {
                     manager.maybe_unload_immediately("playback");
                 }
-            } else {
-                clear_active_request_if_owned(&active_request, request_id);
-                clear_sink_if_owned_by_request(&current_sink, request_id);
             }
         });
     }
@@ -990,30 +984,19 @@ impl TTSManager {
     }
 
     fn wait_for_pending_model_load(&self) -> Result<()> {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let mut loading = self.is_loading.lock().unwrap_or_else(|p| p.into_inner());
-        while *loading {
-            let now = Instant::now();
-            if now >= deadline {
-                return Err(anyhow!(
-                    "Timed out while waiting for the speech model to load."
-                ));
-            }
-
-            let remaining = deadline.saturating_duration_since(now);
-            let (next_loading, wait_result) = self
-                .loading_condvar
-                .wait_timeout(loading, remaining)
-                .unwrap_or_else(|p| p.into_inner());
-            loading = next_loading;
-
-            if wait_result.timed_out() && *loading {
-                return Err(anyhow!(
-                    "Timed out while waiting for the speech model to load."
-                ));
-            }
+        let (_loading, wait) = self
+            .loading_condvar
+            .wait_timeout_while(
+                lock_loading(&self.is_loading),
+                Duration::from_secs(30),
+                |loading| *loading,
+            )
+            .unwrap_or_else(|p| p.into_inner());
+        if wait.timed_out() {
+            return Err(anyhow!(
+                "Timed out while waiting for the speech model to load."
+            ));
         }
-
         Ok(())
     }
 }
@@ -1152,7 +1135,7 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-pub type TtsEngine = Box<dyn SpeechEngine>;
+type TtsEngine = Box<dyn SpeechEngine>;
 
 type SharedEngineSlot = Arc<Mutex<EngineSlot<TtsEngine>>>;
 
@@ -1339,6 +1322,8 @@ fn take_engine_for_active_request<E>(
     }
 }
 
+/// Ends a request: releases its slot and its sink, and if it was still the
+/// active request, returns to idle and hides the UI. Returns whether it was.
 fn set_idle_and_cleanup_for_request(
     generation: &Arc<AtomicU64>,
     active_request: &Arc<AtomicU64>,
@@ -1347,19 +1332,16 @@ fn set_idle_and_cleanup_for_request(
     current_sink: &Arc<Mutex<Option<ActiveSink>>>,
     app_handle: &AppHandle,
 ) -> bool {
-    if generation.load(Ordering::SeqCst) != request_id
-        || active_request.load(Ordering::SeqCst) != request_id
-    {
-        clear_active_request_if_owned(active_request, request_id);
-        clear_sink_if_owned_by_request(current_sink, request_id);
-        return false;
-    }
-
+    let was_active = request_is_active(generation, active_request, request_id);
     clear_active_request_if_owned(active_request, request_id);
-    lifecycle_state.store(TtsLifecycleState::Idle as u8, Ordering::SeqCst);
     clear_sink_if_owned_by_request(current_sink, request_id);
-    end_speech_ui(app_handle);
-    true
+    // A request that was stopped or replaced leaves the state and the UI to
+    // whatever ended it.
+    if was_active {
+        lifecycle_state.store(TtsLifecycleState::Idle as u8, Ordering::SeqCst);
+        end_speech_ui(app_handle);
+    }
+    was_active
 }
 
 /// Hides the overlay and releases the play/pause shortcut, however speech ends.
@@ -1427,7 +1409,7 @@ fn open_output_stream(app_handle: &AppHandle) -> std::result::Result<MixerDevice
         .map_err(|e| format!("Failed to open default audio output: {}", e))
 }
 
-/// Longest first chunk. About 1 s of synthesis on an M1 Max with the uint8 model.
+/// Longest first chunk. About 1 s of synthesis with Kokoro on an M1 Max.
 const FIRST_CHUNK_MAX_CHARS: usize = 80;
 
 /// Splits text into sentences to synthesize one at a time, as kokoro.js does.
