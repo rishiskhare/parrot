@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use specta::Type;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_store::StoreExt;
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
@@ -455,6 +455,9 @@ pub fn write_settings(app: &AppHandle, settings: AppSettings) {
 
     let merged = merge_into_stored(store.get("settings"), &settings);
     store.set("settings", merged);
+    // Tells every window to reload, such as the main window after a change
+    // in the overlay.
+    let _ = app.emit("settings-changed", ());
 }
 
 pub fn get_bindings(app: &AppHandle) -> HashMap<String, ShortcutBinding> {

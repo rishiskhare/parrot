@@ -6,6 +6,7 @@ import type {
   LogLevel,
 } from "@/bindings";
 import { commands } from "@/bindings";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 interface SettingsStore {
   settings: Settings | null;
@@ -39,6 +40,8 @@ interface SettingsStore {
 
 // Note: Default settings are now fetched from Rust via commands.getDefaultSettings()
 // This ensures platform-specific defaults (like overlay_position, shortcuts) work correctly
+
+let settingsChangedListener: Promise<UnlistenFn> | null = null;
 
 const DEFAULT_AUDIO_DEVICE: AudioDevice = {
   index: "default",
@@ -277,6 +280,12 @@ export const useSettingsStore = create<SettingsStore>()(
     // Initialize everything
     initialize: async () => {
       const { refreshSettings, loadDefaultSettings } = get();
+
+      // A setting can change outside this window, such as the speed in the
+      // overlay. Several components call initialize, so listen only once.
+      settingsChangedListener ??= listen("settings-changed", () => {
+        void get().refreshSettings();
+      });
 
       // Output devices are loaded by App.tsx once onboarding completes.
       await Promise.all([loadDefaultSettings(), refreshSettings()]);
