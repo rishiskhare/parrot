@@ -441,21 +441,27 @@ impl TTSManager {
                 .map(CurrentRead::remaining_text)
                 .filter(|text| !text.trim().is_empty())
         };
-        if remaining.is_some() {
-            self.stop();
+        let Some(text) = remaining else {
+            apply();
+            return;
+        };
+        self.stop();
+
+        // The restarted read is claimed before the change, because a model
+        // change can wait seconds for the chunk being synthesized. A stop
+        // during that wait then cancels the restart. If another read started
+        // since the stop, that read wins.
+        let request_id = self.begin_request();
+        if request_id.is_some() {
+            show_processing_overlay(&self.app_handle);
         }
         apply();
 
-        let Some(text) = remaining else {
-            return;
-        };
-        // Another read may have started since the stop. That read wins.
-        let Some(request_id) = self.begin_request() else {
-            info!("Not restarting the read, because another read started");
+        let Some(request_id) = request_id.filter(|&id| self.is_request_active(id)) else {
+            info!("Not restarting the read, because it was stopped or replaced");
             return;
         };
         info!("Restarting the read with the changed setting");
-        show_processing_overlay(&self.app_handle);
         self.speak(text, request_id);
     }
 
