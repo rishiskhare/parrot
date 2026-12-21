@@ -77,6 +77,10 @@ export default function SpeakingOverlay() {
       listen("hide-overlay", () => setVisible(false)),
       listen<string>("overlay-text", ({ payload }) => setText(payload)),
       listen<boolean>("tts-pause-state", ({ payload }) => setPaused(payload)),
+      // The speed or model can change in the main window during a read.
+      listen("settings-changed", () => {
+        void loadReadSettings().then(setReadSettings);
+      }),
     ];
     return () => {
       listeners.forEach((listener) => listener.then((unlisten) => unlisten()));
