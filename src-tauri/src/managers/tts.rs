@@ -10,7 +10,7 @@ use serde::Serialize;
 use std::cell::Cell;
 use std::num::NonZero;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -18,7 +18,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::managers::history::HistoryManager;
 use crate::managers::model::ModelManager;
-use crate::overlay::{hide_speaking_overlay, show_overlay_caption, show_speaking_overlay};
+use crate::overlay::{
+    hide_speaking_overlay, show_overlay_caption, show_processing_overlay, show_speaking_overlay,
+};
 use crate::settings::{get_settings, ModelUnloadTimeout};
 use crate::text_normalization::normalize_text_for_tts;
 
@@ -70,10 +72,36 @@ pub struct TTSManager {
     active_request: Arc<AtomicU64>,
     lifecycle_state: Arc<AtomicU8>,
     current_sink: Arc<Mutex<Option<ActiveSink>>>,
+    current_read: Arc<Mutex<Option<CurrentRead>>>,
     last_activity: Arc<AtomicU64>,
     shutdown_signal: Arc<AtomicBool>,
     espeak_ng_path: Option<PathBuf>,
     espeak_ng_data_path: Option<PathBuf>,
+}
+
+/// The text of the latest read and where its playback is, so a settings
+/// change can restart the read from the sentence that is playing.
+struct CurrentRead {
+    request_id: u64,
+    text: String,
+    /// The sentences to play, once the text is split.
+    chunks: Option<Arc<Vec<String>>>,
+    /// Index in `chunks` of the sentence playing now.
+    playing: Arc<AtomicUsize>,
+}
+
+impl CurrentRead {
+    /// The text from the sentence playing now to the end, or all of it before
+    /// the text is split.
+    fn remaining_text(&self) -> String {
+        match &self.chunks {
+            Some(chunks) => {
+                let playing = self.playing.load(Ordering::SeqCst).min(chunks.len());
+                chunks[playing..].join(" ")
+            }
+            None => self.text.clone(),
+        }
+    }
 }
 
 /// Held while a model loads. Dropping it clears the loading flag and wakes the
@@ -241,6 +269,7 @@ impl TTSManager {
             active_request,
             lifecycle_state,
             current_sink,
+            current_read: Arc::new(Mutex::new(None)),
             last_activity,
             shutdown_signal,
             espeak_ng_path: espeak_paths.0,
@@ -255,9 +284,13 @@ impl TTSManager {
             self.stop();
             return None;
         }
+        self.begin_request()
+    }
 
-        let request_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        self.active_request.store(request_id, Ordering::SeqCst);
+    /// Begins a new TTS request when idle.
+    /// If a request is already active, this leaves it alone and returns `None`.
+    fn begin_request(&self) -> Option<u64> {
+        let request_id = claim_request(&self.generation, &self.active_request)?;
         self.set_lifecycle_state(TtsLifecycleState::Processing);
         Some(request_id)
     }
@@ -395,6 +428,37 @@ impl TTSManager {
         debug!("TTS playback stopped");
     }
 
+    /// Runs `apply`, which changes a setting such as the speed or the model.
+    /// A read in progress stops first and then starts again from the sentence
+    /// that was playing, so the change is heard at once.
+    pub fn restart_read(&self, apply: impl FnOnce()) {
+        let remaining = {
+            let current_read = self.current_read.lock().unwrap_or_else(|p| p.into_inner());
+            let active_request = self.active_request.load(Ordering::SeqCst);
+            current_read
+                .as_ref()
+                .filter(|read| active_request != 0 && read.request_id == active_request)
+                .map(CurrentRead::remaining_text)
+                .filter(|text| !text.trim().is_empty())
+        };
+        if remaining.is_some() {
+            self.stop();
+        }
+        apply();
+
+        let Some(text) = remaining else {
+            return;
+        };
+        // Another read may have started since the stop. That read wins.
+        let Some(request_id) = self.begin_request() else {
+            info!("Not restarting the read, because another read started");
+            return;
+        };
+        info!("Restarting the read with the changed setting");
+        show_processing_overlay(&self.app_handle);
+        self.speak(text, request_id);
+    }
+
     pub fn is_model_loaded(&self) -> bool {
         engine_is_loaded(&self.engine)
     }
@@ -488,6 +552,14 @@ impl TTSManager {
         let lifecycle_state = Arc::clone(&self.lifecycle_state);
         let current_sink = Arc::clone(&self.current_sink);
         let app_handle = self.app_handle.clone();
+        let current_read = Arc::clone(&self.current_read);
+        let playing = Arc::new(AtomicUsize::new(0));
+        *current_read.lock().unwrap_or_else(|p| p.into_inner()) = Some(CurrentRead {
+            request_id,
+            text: text.clone(),
+            chunks: None,
+            playing: Arc::clone(&playing),
+        });
 
         thread::spawn(move || {
             let started_at = Instant::now();
@@ -601,6 +673,14 @@ impl TTSManager {
             }
 
             let chunks = Arc::new(chunks);
+            if let Some(read) = current_read
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_mut()
+                .filter(|read| read.request_id == request_id)
+            {
+                read.chunks = Some(Arc::clone(&chunks));
+            }
             let total_chunks = chunks.len();
             let total_chars: usize = chunks.iter().map(|c| c.len()).sum();
             let mut total_synth_secs = 0.0_f32;
@@ -756,10 +836,12 @@ impl TTSManager {
                         let overlay_lifecycle = Arc::clone(&lifecycle_state);
                         let overlay_generation = Arc::clone(&generation);
                         let overlay_app = app_handle.clone();
+                        let playing = Arc::clone(&playing);
                         thread::spawn(move || {
                             overlay_updater(
                                 rx,
                                 &overlay_chunks,
+                                &playing,
                                 &overlay_lifecycle,
                                 &overlay_generation,
                                 request_id,
@@ -913,10 +995,13 @@ struct ChunkPlayback {
 /// playback order and follows its playback, updating the overlay's caption as
 /// the audio plays.
 ///
+/// Stores the index of the chunk playing now in `playing`.
+///
 /// Exits when the request ends or all chunks have played.
 fn overlay_updater(
     rx: mpsc::Receiver<ChunkPlayback>,
     chunks: &[String],
+    playing: &AtomicUsize,
     lifecycle_state: &AtomicU8,
     generation: &AtomicU64,
     request_id: u64,
@@ -938,6 +1023,7 @@ fn overlay_updater(
         let Some(chunk) = chunks.get(playback.index) else {
             continue;
         };
+        playing.store(playback.index, Ordering::SeqCst);
         if !follow_chunk(
             &playback,
             chunk,
@@ -1139,6 +1225,26 @@ fn engine_is_loaded<E>(slot: &Mutex<EngineSlot<E>>) -> bool {
 /// Voices of the loaded model, also while a request is synthesizing.
 fn loaded_voices<E>(slot: &Mutex<EngineSlot<E>>) -> Vec<Voice> {
     lock_slot(slot).voices.clone()
+}
+
+/// Marks a new request as active and returns its ID, if no request is active.
+/// It claims the active slot before it advances the generation, so a failed
+/// claim leaves an active request untouched and two callers can't both win.
+fn claim_request(generation: &Arc<AtomicU64>, active_request: &Arc<AtomicU64>) -> Option<u64> {
+    let current = generation.load(Ordering::SeqCst);
+    let request_id = current.wrapping_add(1);
+    active_request
+        .compare_exchange(0, request_id, Ordering::SeqCst, Ordering::SeqCst)
+        .ok()?;
+    if generation
+        .compare_exchange(current, request_id, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        // A stop ran in between. Give the slot back if it is still ours.
+        clear_active_request_if_owned(active_request, request_id);
+        return None;
+    }
+    Some(request_id)
 }
 
 fn request_is_active(
@@ -1352,12 +1458,13 @@ const OVERLAY_TICK: Duration = Duration::from_millis(50);
 #[cfg(test)]
 mod tests {
     use super::{
-        caption_pages, catch_engine_panic, engine_is_loaded, load_selected, loaded_voices,
-        request_is_active, split_for_playback, take_engine_for_active_request, EnginePanicked,
-        EngineSlot, LoadingGuard, TakeEngine, CAPTION_MAX_CHARS, FIRST_CHUNK_MAX_CHARS,
+        caption_pages, catch_engine_panic, claim_request, engine_is_loaded, load_selected,
+        loaded_voices, request_is_active, split_for_playback, take_engine_for_active_request,
+        CurrentRead, EnginePanicked, EngineSlot, LoadingGuard, TakeEngine, CAPTION_MAX_CHARS,
+        FIRST_CHUNK_MAX_CHARS,
     };
     use crate::model_families::{Voice, VoiceGender};
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
     use std::thread;
     use std::time::Duration;
@@ -1523,6 +1630,19 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         generation.store(11, Ordering::SeqCst);
         active_request.store(0, Ordering::SeqCst);
         assert!(!request_is_active(&generation, &active_request, 11));
+    }
+
+    #[test]
+    fn claims_a_request_only_when_idle() {
+        let generation = Arc::new(AtomicU64::new(4));
+        let active_request = Arc::new(AtomicU64::new(0));
+
+        assert_eq!(claim_request(&generation, &active_request), Some(5));
+        assert!(request_is_active(&generation, &active_request, 5));
+
+        // A second claim leaves the active request running.
+        assert_eq!(claim_request(&generation, &active_request), None);
+        assert!(request_is_active(&generation, &active_request, 5));
     }
 
     fn stand_in_voice() -> Voice {
@@ -1890,6 +2010,36 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
 
         assert!(!slot.unload_lost_engine(old_epoch));
         assert!(slot.give_back(new, new_epoch));
+    }
+
+    fn read_at(chunks: Option<&[&str]>, playing: usize) -> CurrentRead {
+        CurrentRead {
+            request_id: 1,
+            text: "First. Second. Third.".to_string(),
+            chunks: chunks.map(|chunks| Arc::new(chunks.iter().map(|c| c.to_string()).collect())),
+            playing: Arc::new(AtomicUsize::new(playing)),
+        }
+    }
+
+    #[test]
+    fn a_restart_reads_from_the_sentence_playing_now() {
+        let chunks: &[&str] = &["First.", "Second.", "Third."];
+        assert_eq!(
+            read_at(Some(chunks), 0).remaining_text(),
+            "First. Second. Third."
+        );
+        assert_eq!(read_at(Some(chunks), 1).remaining_text(), "Second. Third.");
+        assert_eq!(read_at(Some(chunks), 2).remaining_text(), "Third.");
+    }
+
+    #[test]
+    fn a_restart_before_the_text_is_split_reads_all_of_it() {
+        assert_eq!(read_at(None, 0).remaining_text(), "First. Second. Third.");
+    }
+
+    #[test]
+    fn a_restart_past_the_last_sentence_reads_nothing() {
+        assert_eq!(read_at(Some(&["First."]), 5).remaining_text(), "");
     }
 
     #[test]

@@ -71,13 +71,20 @@ pub async fn set_active_model(
         return Err(format!("Model not downloaded: {}", model_id));
     }
 
-    // Persist the selection
     let mut settings = get_settings(&app_handle);
-    settings.selected_model = model_id;
-    write_settings(&app_handle, settings);
+    if settings.selected_model == model_id {
+        tts_manager.initiate_model_load();
+        return Ok(());
+    }
 
-    // Saved first: a load already running checks the selection when it finishes.
-    tts_manager.initiate_model_load();
+    // A read in progress stops before the old model unloads, then continues
+    // with the new one.
+    tts_manager.restart_read(|| {
+        settings.selected_model = model_id;
+        write_settings(&app_handle, settings);
+        // Saved first: a load already running checks the selection when it finishes.
+        tts_manager.initiate_model_load();
+    });
 
     Ok(())
 }
