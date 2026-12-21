@@ -17,6 +17,7 @@ use tauri::{AppHandle, Emitter, Manager};
 #[derive(Debug, Clone, Serialize, Type, PartialEq, Eq)]
 pub enum EngineType {
     Kokoro,
+    Phonon,
 }
 
 /// A single file that must be downloaded as part of a multi-file model.
@@ -523,7 +524,67 @@ impl Drop for DownloadSlot<'_> {
 /// Every model Parrot offers, in the order the app lists them. The first
 /// downloaded one is used when the selected model isn't available.
 fn model_catalog() -> Vec<ModelInfo> {
-    vec![kokoro_model()]
+    vec![kokoro_model(), phonon_model()]
+}
+
+/// gradium/phonon-31m-en at a pinned revision.
+const PHONON_MODEL_URL: &str =
+    "https://huggingface.co/gradium/phonon-31m-en/resolve/0a1604157a6c659480e779361a61f809451d0d49";
+/// The voices folder of gradium/phonon-voices at a pinned revision.
+const PHONON_VOICES_URL: &str = "https://huggingface.co/gradium/phonon-voices/resolve/48cc4f312168a83651a71485b58640f09ad4bc36/voices";
+
+/// Phonon-31M, and four of its voices.
+fn phonon_model() -> ModelInfo {
+    use crate::model_families::phonon;
+
+    let model_file = |path: &str, size_mb, sha256: &str| ModelComponent {
+        url: format!("{PHONON_MODEL_URL}/{path}"),
+        filename: path.to_string(),
+        size_mb,
+        sha256: Some(sha256.to_string()),
+        replaces: Vec::new(),
+    };
+    let mut components = vec![
+        model_file(
+            phonon::WEIGHTS,
+            62,
+            "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae",
+        ),
+        model_file(
+            "config.json",
+            0,
+            "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85",
+        ),
+        model_file(
+            "tokenizer.json",
+            1,
+            "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936",
+        ),
+    ];
+    components.extend(phonon::VOICES.iter().map(|voice| ModelComponent {
+        url: format!("{PHONON_VOICES_URL}/{}.safetensors", voice.hub_id),
+        filename: voice.filename(),
+        size_mb: 1,
+        sha256: Some(voice.sha256.to_string()),
+        replaces: Vec::new(),
+    }));
+
+    ModelInfo {
+        id: "phonon".to_string(),
+        name: "Phonon-31M".to_string(),
+        description: "Small and fast. English only.".to_string(),
+        filename: "phonon".to_string(),
+        size_mb: components.iter().map(|c| c.size_mb).sum(),
+        is_downloaded: false,
+        is_downloading: false,
+        partial_size: 0,
+        engine_type: EngineType::Phonon,
+        accuracy_score: 0.85,
+        speed_score: 0.90,
+        is_recommended: false,
+        supported_languages: vec!["en".to_string()],
+        components,
+    }
 }
 
 /// The selected model if it's downloaded, or else the first downloaded one.
@@ -645,6 +706,57 @@ pub(crate) fn kokoro_languages() -> Vec<String> {
     .iter()
     .map(|l| l.to_string())
     .collect()
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    #[test]
+    fn models_have_unique_ids_and_folders() {
+        let catalog = model_catalog();
+        let mut ids: Vec<_> = catalog.iter().map(|m| m.id.as_str()).collect();
+        let mut folders: Vec<_> = catalog.iter().map(|m| m.filename.as_str()).collect();
+        ids.sort();
+        ids.dedup();
+        folders.sort();
+        folders.dedup();
+        assert_eq!(ids.len(), catalog.len());
+        assert_eq!(folders.len(), catalog.len());
+    }
+
+    #[test]
+    fn every_file_is_pinned_and_checked() {
+        for model in model_catalog() {
+            let mut files: Vec<_> = model.components.iter().map(|c| &c.filename).collect();
+            files.sort();
+            files.dedup();
+            assert_eq!(files.len(), model.components.len(), "{}", model.id);
+            for component in &model.components {
+                let sha256 = component.sha256.as_deref().unwrap_or_default();
+                assert_eq!(sha256.len(), 64, "{}", component.filename);
+                assert!(component.url.starts_with("https://"), "{}", component.url);
+            }
+        }
+    }
+
+    #[test]
+    fn phonon_downloads_its_weights_and_every_voice() {
+        use crate::model_families::phonon;
+
+        let model = phonon_model();
+        let files: Vec<_> = model
+            .components
+            .iter()
+            .map(|c| c.filename.clone())
+            .collect();
+        assert!(files.contains(&phonon::WEIGHTS.to_string()));
+        assert!(files.contains(&"config.json".to_string()));
+        assert!(files.contains(&"tokenizer.json".to_string()));
+        for voice in &phonon::VOICES {
+            assert!(files.contains(&voice.filename()), "{}", voice.id);
+        }
+    }
 }
 
 #[cfg(test)]

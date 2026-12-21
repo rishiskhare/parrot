@@ -6,6 +6,8 @@
 //! playback, history, the voice picker and the Models UI work unchanged.
 
 pub mod kokoro;
+pub mod phonon;
+mod time_stretch;
 
 use std::path::{Path, PathBuf};
 
@@ -94,7 +96,7 @@ pub trait ModelFamily: Sync {
 }
 
 /// Registered families.
-pub static FAMILIES: &[&dyn ModelFamily] = &[&kokoro::Kokoro];
+pub static FAMILIES: &[&dyn ModelFamily] = &[&kokoro::Kokoro, &phonon::Phonon];
 
 pub fn family_for(engine_type: &EngineType) -> &'static dyn ModelFamily {
     *FAMILIES
@@ -109,10 +111,9 @@ mod tests {
 
     #[test]
     fn every_engine_type_has_a_family() {
-        assert_eq!(
-            family_for(&EngineType::Kokoro).engine_type(),
-            EngineType::Kokoro
-        );
+        for engine_type in [EngineType::Kokoro, EngineType::Phonon] {
+            assert_eq!(family_for(&engine_type).engine_type(), engine_type);
+        }
     }
 
     fn voice(id: &str, language: &str) -> Voice {

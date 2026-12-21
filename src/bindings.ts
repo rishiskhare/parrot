@@ -374,7 +374,7 @@ export type AppSettings = { bindings: Partial<{ [key in string]: ShortcutBinding
 selected_voices?: Partial<{ [key in string]: string }>; overlay_position?: OverlayPosition; log_level?: LogLevel; model_unload_timeout?: ModelUnloadTimeout; history_limit?: number; history_retention_period?: HistoryRetentionPeriod; show_tray_icon?: boolean; tts_speed?: number }
 export type AudioDevice = { index: string; name: string; is_default: boolean }
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
-export type EngineType = "Kokoro"
+export type EngineType = "Kokoro" | "Phonon"
 export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; text: string }
 export type HistoryRetentionPeriod = "never" | "preserve_limit" | "days3" | "weeks2" | "months3"
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
