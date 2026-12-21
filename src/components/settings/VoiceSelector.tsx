@@ -37,7 +37,7 @@ interface VoiceSelectorProps {
 
 export const VoiceSelector: React.FC<VoiceSelectorProps> = ({ modelId }) => {
   const { t, i18n } = useTranslation();
-  const { getSetting, updateSetting, isUpdating } = useSettings();
+  const { settings, getSetting, updateSetting, isUpdating } = useSettings();
   const [voices, setVoices] = useState<Voice[]>([]);
   const [refreshCount, setRefreshCount] = useState(0);
 
@@ -83,7 +83,8 @@ export const VoiceSelector: React.FC<VoiceSelectorProps> = ({ modelId }) => {
   const selectedValue = voices.some((voice) => voice.id === selectedVoice)
     ? selectedVoice
     : "__auto__";
-  const disabled = isUpdating("selected_voices");
+  // A choice saves the whole voice map, so it waits until the map is loaded.
+  const disabled = !settings || isUpdating("selected_voices");
 
   return (
     <SettingContainer
