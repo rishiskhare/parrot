@@ -4,7 +4,7 @@
 
 # Parrot
 
-**Select text in any app, press a shortcut, and hear it read aloud. Free, offline, and private.**
+**Parrot is a free, offline text-to-speech app. Select text in any app, press a shortcut, and hear it read aloud.**
 
 AI voice inference, running on your computer.
 
