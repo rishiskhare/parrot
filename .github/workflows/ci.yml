@@ -96,6 +96,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libasound2-dev libssl-dev libgtk-layer-shell-dev
 
+      # The phonemizer tests skip themselves without espeak-ng.
+      - name: Build espeak-ng
+        uses: ./.github/actions/build-espeak-ng
+        with:
+          destination: ${{ runner.temp }}/espeak-ng
+
+      - name: Put espeak-ng on the PATH
+        run: |
+          echo "$RUNNER_TEMP/espeak-ng" >> "$GITHUB_PATH"
+          echo "ESPEAK_DATA_PATH=$GITHUB_WORKSPACE/src-tauri/resources" >> "$GITHUB_ENV"
+
       - name: Install Rust
         run: rustup toolchain install
 
