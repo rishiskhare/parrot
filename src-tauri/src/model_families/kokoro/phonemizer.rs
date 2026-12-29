@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use super::mandarin;
 use super::model::KokoroError;
 
 /// Configuration for locating the espeak-ng binary and its data directory.
@@ -55,7 +56,10 @@ pub fn phonemize(
     vocab: &HashMap<char, i64>,
     espeak: &EspeakConfig,
 ) -> Result<Vec<i64>, KokoroError> {
-    let phonemes = phoneme_string(text, lang, espeak)?;
+    let phonemes = match lang {
+        "cmn" => mandarin::phoneme_string(text, espeak)?,
+        _ => phoneme_string(text, lang, espeak)?,
+    };
     Ok(phonemes
         .chars()
         .filter_map(|ch| vocab.get(&ch).copied())
@@ -74,11 +78,7 @@ fn phoneme_string(text: &str, lang: &str, espeak: &EspeakConfig) -> Result<Strin
             TextPart::Punct(_) => None,
         })
         .collect();
-    let segment_phonemes = if segments.is_empty() {
-        Vec::new()
-    } else {
-        phonemize_segments_batch(&segments, lang, espeak)?
-    };
+    let segment_phonemes = phonemize_words(&segments, lang, espeak)?;
 
     let mut phonemes = String::new();
     let mut segment_phonemes = segment_phonemes.iter();
@@ -92,11 +92,25 @@ fn phoneme_string(text: &str, lang: &str, espeak: &EspeakConfig) -> Result<Strin
             TextPart::Punct(punct) => phonemes.push_str(punct),
         }
     }
-    Ok(map_espeak_to_kokoro(&phonemes, lang).trim().to_string())
+    Ok(phonemes.trim().to_string())
+}
+
+/// Converts segments without punctuation to Kokoro phonemes, for the languages
+/// misaki phonemizes with espeak-ng.
+pub(super) fn phonemize_words(
+    segments: &[&str],
+    lang: &str,
+    espeak: &EspeakConfig,
+) -> Result<Vec<String>, KokoroError> {
+    let ipa = phonemize_segments_batch(segments, lang, EspeakOutput::Ipa, espeak)?;
+    Ok(ipa
+        .iter()
+        .map(|ipa| map_espeak_to_kokoro(&clean_espeak_output(ipa), lang))
+        .collect())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum TextPart {
+pub(super) enum TextPart {
     Text(String),
     /// Punctuation with the whitespace around it, as written.
     Punct(String),
@@ -108,7 +122,7 @@ const PUNCTUATION: &str = ";:,.!?¡¿—…\"«»“”()";
 /// Splits text into words for espeak and runs of punctuation. A run of
 /// punctuation keeps its surrounding whitespace, as kokoro.js's
 /// `(\s*[punctuation]+\s*)+` does.
-fn split_text_parts(text: &str) -> Vec<TextPart> {
+pub(super) fn split_text_parts(text: &str) -> Vec<TextPart> {
     let mut parts = Vec::new();
     let mut words = String::new();
     let mut run = String::new();
@@ -272,30 +286,54 @@ fn move_syllabic_marks(ps: &str) -> String {
 
 const ESPEAK_SEGMENT_SEPARATOR: &str = "\n\n";
 
-/// Phonemizes each segment with one espeak-ng call.
-fn phonemize_segments_batch(
+/// How espeak-ng writes phonemes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EspeakOutput {
+    /// IPA, with multi-letter phonemes joined by `^` (`a^ɪ`) as misaki expects.
+    Ipa,
+    /// espeak-ng's own phoneme names, separated by `_`.
+    PhonemeNames,
+}
+
+impl EspeakOutput {
+    fn args(self) -> [&'static str; 2] {
+        match self {
+            Self::Ipa => ["--ipa", "--tie=^"],
+            Self::PhonemeNames => ["-x", "--sep=_"],
+        }
+    }
+}
+
+/// Runs espeak-ng once for all segments and returns its output for each one.
+pub(super) fn phonemize_segments_batch(
     segments: &[&str],
     lang: &str,
+    format: EspeakOutput,
     espeak: &EspeakConfig,
 ) -> Result<Vec<String>, KokoroError> {
+    if segments.is_empty() {
+        return Ok(Vec::new());
+    }
+
     // espeak-ng joins consecutive stdin lines into one clause unless they are
     // separated by a blank line, so blank lines give one output line per segment.
     let batched_input = segments.join(ESPEAK_SEGMENT_SEPARATOR);
-    let output = run_espeak(&batched_input, lang, espeak)?;
-    let lines: Vec<&str> = output
+    let output = run_espeak(&batched_input, lang, format, espeak)?;
+    let lines: Vec<String> = output
         .lines()
         .filter(|line| !line.trim().is_empty())
+        .map(str::to_string)
         .collect();
 
     // If the one-line-per-segment assumption breaks, fall back to per-segment invocation.
     if lines.len() != segments.len() {
         return segments
             .iter()
-            .map(|segment| Ok(clean_espeak_output(&run_espeak(segment, lang, espeak)?)))
+            .map(|segment| run_espeak(segment, lang, format, espeak))
             .collect();
     }
 
-    Ok(lines.iter().map(|line| clean_espeak_output(line)).collect())
+    Ok(lines)
 }
 
 /// Joins espeak-ng's output lines with spaces and removes its pause marks (`_`)
@@ -335,7 +373,12 @@ fn espeak_data_path_arg(data_path: &Path) -> (Option<&Path>, OsString) {
     }
 }
 
-fn run_espeak(input: &str, lang: &str, espeak: &EspeakConfig) -> Result<String, KokoroError> {
+fn run_espeak(
+    input: &str,
+    lang: &str,
+    format: EspeakOutput,
+    espeak: &EspeakConfig,
+) -> Result<String, KokoroError> {
     let bin = espeak
         .bin_path
         .as_deref()
@@ -348,21 +391,14 @@ fn run_espeak(input: &str, lang: &str, espeak: &EspeakConfig) -> Result<String, 
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    // `--tie=^` joins multi-letter phonemes (`a^ɪ`) the way misaki expects.
-    cmd.args(["--ipa", "--tie=^", "--stdin", "-q", "-v", lang]);
+    cmd.args(format.args());
+    cmd.args(["--stdin", "-q", "-v", lang]);
     if let Some(data_path) = espeak.data_path.as_deref() {
         let (dir, arg) = espeak_data_path_arg(data_path);
         if let Some(dir) = dir {
             cmd.current_dir(dir);
         }
         cmd.arg("--path").arg(arg);
-    }
-    // When using a bundled binary, shared libraries (libespeak-ng.so,
-    // libpcaudio.so) are placed next to the binary.  On Linux, the dynamic
-    // linker needs LD_LIBRARY_PATH to find them (RPATH may not be set).
-    #[cfg(target_os = "linux")]
-    if let Some(bin_dir) = espeak.bin_path.as_deref().and_then(|p| p.parent()) {
-        cmd.env("LD_LIBRARY_PATH", bin_dir);
     }
     let mut child = cmd
         .stdin(Stdio::piped())
@@ -412,8 +448,8 @@ fn canonicalize_espeak_stdin_payload(input: &str) -> Cow<'_, str> {
 mod tests {
     use super::{
         canonicalize_espeak_stdin_payload, clean_espeak_output, espeak_data_path_arg,
-        map_espeak_to_kokoro, phoneme_string, phonemize, phonemize_segments_batch, run_espeak,
-        split_text_parts, EspeakConfig, TextPart, ESPEAK_SEGMENT_SEPARATOR,
+        map_espeak_to_kokoro, phoneme_string, phonemize, phonemize_words, run_espeak,
+        split_text_parts, EspeakConfig, EspeakOutput, TextPart, ESPEAK_SEGMENT_SEPARATOR,
     };
     use crate::model_families::kokoro::vocab::hardcoded_vocab;
     use std::process::Command;
@@ -459,7 +495,7 @@ mod tests {
             bin_path: None,
             data_path: Some(data),
         };
-        let ipa = run_espeak("hello", "en-us", &espeak).unwrap();
+        let ipa = run_espeak("hello", "en-us", EspeakOutput::Ipa, &espeak).unwrap();
         assert!(ipa.contains("həl"), "{ipa}");
     }
 
@@ -579,8 +615,10 @@ mod tests {
         }
 
         let cfg = EspeakConfig::default();
-        let without_newline = run_espeak("America", "en-us", &cfg).expect("espeak should succeed");
-        let with_newline = run_espeak("America\n", "en-us", &cfg).expect("espeak should succeed");
+        let without_newline =
+            run_espeak("America", "en-us", EspeakOutput::Ipa, &cfg).expect("espeak should succeed");
+        let with_newline = run_espeak("America\n", "en-us", EspeakOutput::Ipa, &cfg)
+            .expect("espeak should succeed");
         assert_eq!(
             without_newline.trim(),
             with_newline.trim(),
@@ -625,6 +663,7 @@ mod tests {
         let output = run_espeak(
             &MULTI_SEGMENT_SEGMENTS.join(ESPEAK_SEGMENT_SEPARATOR),
             "en-us",
+            EspeakOutput::Ipa,
             &cfg,
         )
         .expect("espeak should succeed");
@@ -646,13 +685,12 @@ mod tests {
         }
 
         let cfg = EspeakConfig::default();
-        let batched = phonemize_segments_batch(&MULTI_SEGMENT_SEGMENTS, "en-us", &cfg)
+        let batched = phonemize_words(&MULTI_SEGMENT_SEGMENTS, "en-us", &cfg)
             .expect("batched phonemize should succeed");
         let individual: Vec<String> = MULTI_SEGMENT_SEGMENTS
             .iter()
-            .map(|segment| {
-                let output = run_espeak(segment, "en-us", &cfg).expect("espeak should succeed");
-                clean_espeak_output(&output)
+            .flat_map(|segment| {
+                phonemize_words(&[segment], "en-us", &cfg).expect("phonemize should succeed")
             })
             .collect();
         assert_eq!(batched, individual);

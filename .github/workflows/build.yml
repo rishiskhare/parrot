@@ -271,46 +271,21 @@ jobs:
 
       - name: Bundle espeak-ng binary (Ubuntu)
         if: contains(inputs.platform, 'ubuntu')
-        run: |
-          set -euo pipefail
-          sudo apt-get install -y espeak-ng libespeak-ng1 patchelf
-          DEST="src-tauri/resources/espeak-ng"
-          mkdir -p "$DEST"
-          cp "$(which espeak-ng)" "$DEST/espeak-ng"
-
-          # Bundle shared libraries so the binary works on systems without
-          # espeak-ng installed.  LD_LIBRARY_PATH is set at runtime by
-          # the phonemizer to point at the binary's parent directory.
-          for lib in libespeak-ng.so.1 libpcaudio.so.0; do
-            LIB_PATH="$(ldconfig -p | grep "$lib" | head -1 | awk '{print $NF}')"
-            if [ -n "$LIB_PATH" ] && [ -f "$LIB_PATH" ]; then
-              cp "$LIB_PATH" "$DEST/"
-              echo "Bundled $lib from $LIB_PATH"
-            else
-              echo "Warning: $lib not found, skipping"
-            fi
-          done
-
-          # Set RPATH so the binary looks next to itself for shared libs
-          if command -v patchelf &>/dev/null; then
-            # $ORIGIN is for the dynamic loader, not the shell.
-            # shellcheck disable=SC2016
-            patchelf --set-rpath '$ORIGIN' "$DEST/espeak-ng"
-            echo "Set RPATH to \$ORIGIN"
-          else
-            echo "patchelf not available — relying on LD_LIBRARY_PATH at runtime"
-          fi
+        uses: ./.github/actions/build-espeak-ng
+        with:
+          destination: src-tauri/resources/espeak-ng
 
       - name: Bundle espeak-ng binary (Windows)
         if: contains(inputs.platform, 'windows')
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $espeakVersion = "1.51"
-          $msiUrl = "https://github.com/espeak-ng/espeak-ng/releases/download/$espeakVersion/espeak-ng-X64.msi"
+          # Must match the version that made src-tauri/resources/espeak-ng-data.
+          $espeakVersion = "1.52.0"
+          $msiUrl = "https://github.com/espeak-ng/espeak-ng/releases/download/$espeakVersion/espeak-ng.msi"
           # The release publishes no checksum, so this is the hash of the MSI as
           # first downloaded; it fails the build if the file ever changes.
-          $msiSha256 = "5368d9dab4e1371f35b2cdc4f4053e28060d450c3328038a783bdb9d2476e3bf"
+          $msiSha256 = "7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9"
           Invoke-WebRequest -Uri $msiUrl -OutFile espeak-ng.msi
           $actual = (Get-FileHash espeak-ng.msi -Algorithm SHA256).Hash
           if ($actual -ne $msiSha256) { throw "espeak-ng.msi SHA-256 is $actual, expected $msiSha256" }
@@ -332,9 +307,9 @@ jobs:
           }
           Write-Host "Bundled espeak-ng from: $($bin.FullName)"
 
-      # Each platform bundles a different espeak-ng build (Homebrew's latest,
-      # Ubuntu's package, the pinned Windows MSI). Fail the build if one can't
-      # read the bundled data, rather than ship an app that can't speak.
+      # Each platform bundles a different espeak-ng build (Homebrew's latest, a
+      # source build on Ubuntu, the pinned Windows MSI). Fail the build if one
+      # can't read the bundled data, rather than ship an app that can't speak.
       - name: Check bundled espeak-ng reads the bundled data
         shell: bash
         run: |
@@ -356,6 +331,15 @@ jobs:
             fi
             echo "$lang: $out"
           done
+          # Mandarin uses espeak-ng's phoneme names (kokoro/mandarin.rs), so check
+          # the sounds and tones of 中文. They come out wrong if espeak-ng's version
+          # doesn't match the data's.
+          names=$(echo "中文" | "$BIN" -x --sep=_ --stdin -q -v cmn --path src-tauri/resources 2>&1)
+          if [[ "$names" != *"ts._'ong55_"*"w_'u@35_n_"* ]]; then
+            echo "::error::unexpected Mandarin phoneme names from the bundled espeak-ng: $names"
+            exit 1
+          fi
+          echo "cmn phoneme names: $names"
           # German isn't bundled, so it must fail; if it works, espeak-ng read
           # some other data folder instead of the bundled one.
           if speak de >/dev/null; then

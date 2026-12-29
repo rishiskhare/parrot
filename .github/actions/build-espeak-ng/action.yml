@@ -1,0 +1,32 @@
+name: "Build espeak-ng"
+description: "Builds the espeak-ng version that matches the data in src-tauri/resources/espeak-ng-data"
+
+inputs:
+  destination:
+    description: "Folder to put the espeak-ng binary in"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    # Compiled dictionaries only work with the espeak-ng version that made them,
+    # and Ubuntu 24.04 packages 1.51. Building without audio output or optional
+    # synthesizers gives one binary that needs no other espeak-ng files.
+    - name: Build espeak-ng from source
+      shell: bash
+      env:
+        ESPEAK_COMMIT: 4870adfa25b1a32b4361592f1be8a40337c58d6c # 1.52.0
+        DESTINATION: ${{ inputs.destination }}
+      run: |
+        set -euo pipefail
+        SOURCE="$RUNNER_TEMP/espeak-ng-source"
+        BUILD="$RUNNER_TEMP/espeak-ng-build"
+        git init --quiet "$SOURCE"
+        git -C "$SOURCE" fetch --quiet --depth 1 https://github.com/espeak-ng/espeak-ng "$ESPEAK_COMMIT"
+        git -C "$SOURCE" checkout --quiet FETCH_HEAD
+        cmake -S "$SOURCE" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+          -DUSE_ASYNC=OFF -DUSE_KLATT=OFF -DUSE_LIBPCAUDIO=OFF -DUSE_LIBSONIC=OFF \
+          -DUSE_MBROLA=OFF -DUSE_SPEECHPLAYER=OFF
+        cmake --build "$BUILD" --target espeak-ng-bin --parallel
+        mkdir -p "$DESTINATION"
+        cp "$BUILD/src/espeak-ng" "$DESTINATION/espeak-ng"
