@@ -121,7 +121,8 @@ fn chinese_number(number: &str, after: &str) -> String {
 
     // Codes, phone numbers and years are read digit by digit.
     let is_code = digits.len() > 1 && digits.starts_with('0');
-    let is_phone_number = digits.len() >= 11 && digits == integer;
+    // A long round number, such as 10000000000, is an amount.
+    let is_phone_number = digits.len() >= 11 && digits == integer && !digits.ends_with("00000");
     let is_year = integer.len() == 4 && !digits.ends_with("000") && after.starts_with('年');
     let too_large = digits.len() > 12;
 
@@ -219,6 +220,7 @@ mod tests {
             ("1,000,000", "一百万"),
             ("1005000", "一百万五千"),
             ("100000001", "一亿零一"),
+            ("10000000000元", "一百亿元"),
             (
                 "123,456,789,012",
                 "一千二百三十四亿五千六百七十八万九千零一十二",
