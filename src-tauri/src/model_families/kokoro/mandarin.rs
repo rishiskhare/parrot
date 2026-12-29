@@ -13,7 +13,9 @@ use super::phonemizer::{
 
 /// Converts Mandarin text, which may contain English words, to Kokoro phonemes.
 pub fn phoneme_string(text: &str, espeak: &EspeakConfig) -> Result<String, KokoroError> {
-    let text = map_punctuation(&spell_out_numbers(&to_half_width(text)));
+    // espeak-ng can't read a traditional "兒" on its own.
+    let text = to_half_width(text).replace('兒', "儿");
+    let text = map_punctuation(&spell_out_numbers(&text));
     let parts = split_text_parts(&text);
     let runs: Vec<Run> = parts
         .iter()
@@ -69,6 +71,9 @@ impl<'a> Run<'a> {
 
 /// Splits text without punctuation into English words and everything else, with
 /// a space between them. Digits count as Mandarin, so "GPT4" ends in "sì".
+///
+/// A Mandarin run also ends before "儿". espeak-ng's dictionary spells words
+/// such as 哪儿 with "r5", which it can't read, so it must not see them whole.
 fn split_by_language(text: &str) -> Vec<Run<'_>> {
     let mut runs = Vec::new();
     let mut rest = text.trim_start();
@@ -76,11 +81,11 @@ fn split_by_language(text: &str) -> Vec<Run<'_>> {
         let is_english = is_latin_letter(first);
         let end = rest
             .char_indices()
-            .find(|&(_, ch)| {
+            .find(|&(idx, ch)| {
                 if is_english {
                     !is_latin_letter(ch) && !matches!(ch, ' ' | '-' | '\'' | '’')
                 } else {
-                    is_latin_letter(ch)
+                    is_latin_letter(ch) || (ch == '儿' && idx > 0)
                 }
             })
             .map_or(rest.len(), |(idx, _)| idx);
@@ -419,6 +424,21 @@ mod tests {
             phoneme_string("今天天气很好，我们去公园散步吧。", &espeak).unwrap(),
             "ʨi→n tʰjɛ→n tʰjɛ→n ʨʰi↘ xə↗nxau↓, wo↓ mən ʨʰy↘ kʊ→ŋ ɥɛ↗n sa↘n pu↘ pa."
         );
+    }
+
+    #[test]
+    fn keeps_the_syllables_before_er() {
+        let Some(espeak) = bundled_espeak() else {
+            return;
+        };
+        for (text, phonemes) in [
+            ("哪儿", "na↓ ɚ↗"),
+            ("一点儿", "i↘tjɛ↓n ɚ↗"),
+            ("花兒", "xwa→ ɚ↗"),
+            ("儿子", "ɚ↗ ʦɨ"),
+        ] {
+            assert_eq!(phoneme_string(text, &espeak).unwrap(), phonemes, "{text}");
+        }
     }
 
     #[test]
