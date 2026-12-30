@@ -313,6 +313,11 @@ const readOverlay = (session: Session) =>
 const appLog = (session: Session) =>
   readFileSync(join(session.evidence, "app.log"), "utf8");
 
+/** How many times a changed setting restarted a read. */
+export const readRestarts = (session: Session) =>
+  appLog(session).split("Restarting the read with the changed setting").length -
+  1;
+
 /** Loudness and length of a 16-bit or float WAV file. */
 function measureAudio(path: string) {
   const wav = readFileSync(path);
@@ -425,7 +430,17 @@ function newestSource(): number {
   const files = execFileSync(
     "git",
     // Tracked and new files. The build itself rewrites src/bindings.ts.
-    ["ls-files", "-co", "--exclude-standard", "src", "src-tauri", "index.html"],
+    [
+      "ls-files",
+      "-co",
+      "--exclude-standard",
+      "src",
+      "src-tauri",
+      "index.html",
+      "vite.config.ts",
+      "package.json",
+      "bun.lock",
+    ],
     { cwd: REPO, encoding: "utf8" },
   ).split("\n");
   return Math.max(

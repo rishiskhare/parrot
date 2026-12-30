@@ -22,6 +22,7 @@ import {
   PAUSE_KEY,
   read,
   READ_KEY,
+  readRestarts,
   restart,
   set,
   state,
@@ -122,10 +123,14 @@ for (const useShortcut of [false, true]) {
 /** Chooses an item in an overlay menu during a read, which must then go on. */
 async function changeDuringRead(name: string, item: string) {
   const before = readCount();
+  const restartsBefore = readRestarts(currentSession());
   await read(LONG_TEXT);
   await menu(name, item);
   const { finishedReads: after, lastRead } = await state(true);
   expect(after, "finished reads").toBe(before + 1);
+  expect(readRestarts(currentSession()), "restarted reads").toBe(
+    restartsBefore + 1,
+  );
   expect(lastRead, "the read in the history").not.toBeNull();
   // The change restarts the read at the current sentence.
   expect(LONG_TEXT.endsWith(lastRead!.text), lastRead!.text).toBe(true);
@@ -157,22 +162,23 @@ test("settings: the speed changes the audio", async () => {
 });
 
 test("settings: the pause shortcut changes during a read", async () => {
-  const setReadShortcut = (binding: string) =>
-    mainWindow(currentSession()).invoke("change_binding", {
-      id: "speak",
-      binding,
-    });
+  const setShortcut = (id: "speak" | "play_pause", binding: string) =>
+    mainWindow(currentSession()).invoke("change_binding", { id, binding });
   await open("general");
   await read(LONG_TEXT);
   await set("Play/Pause Shortcut", "off");
   // Another shortcut can take the key only after Parrot releases it.
-  expect(await setReadShortcut(PAUSE_KEY.shortcut)).toMatchObject({
+  expect(await setShortcut("speak", PAUSE_KEY.shortcut)).toMatchObject({
     success: true,
   });
-  await setReadShortcut(READ_KEY.shortcut);
+  await setShortcut("speak", READ_KEY.shortcut);
   await set("Play/Pause Shortcut", "on");
   await control("pause", true);
+  // macOS can't register F21, so the old key must go on working.
+  await setShortcut("play_pause", "ctrl+alt+shift+f21");
+  await control("resume", true);
   await control("stop", true);
+  await setShortcut("play_pause", PAUSE_KEY.shortcut);
 });
 
 test("settings: the overlay can be turned off", async () => {

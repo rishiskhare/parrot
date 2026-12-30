@@ -6,7 +6,7 @@ Parrot is a local text-to-speech app: Rust and Tauri in `src-tauri/`, React in `
 
 Prove that a change works before you call it done.
 
-1. Run `bun run verify`. It runs lint, type checks, the build, formatting, UI tests, Rust tests and Clippy, and stops at the first failure. It needs `espeak-ng` on the PATH.
+1. Run `bun run verify`. It runs lint, type checks, the build, formatting, UI tests, Rust tests and Clippy, and stops at the first failure. It needs `espeak-ng` on the PATH and Playwright's Chromium, which `bunx playwright install chromium` installs.
 2. If the change can affect the running app, also run `bun run verify:app`, described below.
 3. After changing dependencies, run `cargo deny check` in `src-tauri/`. After changing workflows, run `actionlint`.
 4. Report what you ran and what it showed. Name anything you couldn't check.
