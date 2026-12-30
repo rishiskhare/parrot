@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { toast } from "sonner";
 import type { ModelCardStatus } from "@/components/onboarding";
 import { ModelCard } from "@/components/onboarding";
 import { useModelStore } from "@/stores/modelStore";
@@ -45,6 +46,12 @@ export const ModelsSettings: React.FC = () => {
       await selectModel(modelId);
     } finally {
       setSwitchingModelId(null);
+    }
+  };
+
+  const handleModelDownload = async (modelId: string) => {
+    if (!(await downloadModel(modelId))) {
+      toast.error(t("onboarding.downloadFailed"));
     }
   };
 
@@ -122,7 +129,7 @@ export const ModelsSettings: React.FC = () => {
       model={model}
       status={getModelStatus(model.id)}
       onSelect={handleModelSelect}
-      onDownload={downloadModel}
+      onDownload={handleModelDownload}
       onDelete={handleModelDelete}
       onCancel={handleModelCancel}
       downloadProgress={downloadProgress[model.id]?.percentage}

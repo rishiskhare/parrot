@@ -59,6 +59,24 @@ test.describe("Models page", () => {
     const calls = await invokeCalls(page);
     expect(calls.map((c) => c.cmd)).not.toContain("refresh_model_catalog");
   });
+
+  test("a failed download says so and stops showing progress", async ({
+    page,
+  }) => {
+    await mockTauri(page, {
+      get_available_models: [
+        ...models,
+        model({ id: "phonon", name: "Phonon-31M" }),
+      ],
+      get_current_model: "kokoro",
+      download_model: { __error: "no network" },
+    });
+    await openModels(page);
+    await page.getByText("Phonon-31M").click();
+
+    await expect(page.getByText("Download failed")).toBeVisible();
+    await expect(page.getByText(/Downloading/)).toHaveCount(0);
+  });
 });
 
 test.describe("Model settings", () => {
