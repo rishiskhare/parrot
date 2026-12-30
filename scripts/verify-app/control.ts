@@ -159,8 +159,8 @@ interface Key {
 }
 
 // F17 and F18, which the real Parrot's shortcuts are unlikely to use.
-const READ_KEY: Key = { shortcut: "ctrl+alt+shift+f17", code: 64 };
-const PAUSE_KEY: Key = { shortcut: "ctrl+alt+shift+f18", code: 79 };
+export const READ_KEY: Key = { shortcut: "ctrl+alt+shift+f17", code: 64 };
+export const PAUSE_KEY: Key = { shortcut: "ctrl+alt+shift+f18", code: 79 };
 
 function appleScript(script: string): void {
   try {
@@ -264,13 +264,16 @@ class Window {
   }
 
   /** Calls a Tauri command, as the frontend does. */
-  async invoke<T>(command: string): Promise<T> {
-    const script = `const done = arguments[1];
-      window.__TAURI_INTERNALS__.invoke(arguments[0])
+  async invoke<T>(
+    command: string,
+    args: Record<string, string> = {},
+  ): Promise<T> {
+    const script = `const done = arguments[2];
+      window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])
         .then((ok) => done({ ok }), (error) => done({ error: String(error) }));`;
     const result = await this.send<{ ok: T; error?: string }>(
       "/execute/async",
-      { script, args: [command] },
+      { script, args: [command, args] },
     );
     if (result.error) throw new Error(`${command}: ${result.error}`);
     return result.ok;

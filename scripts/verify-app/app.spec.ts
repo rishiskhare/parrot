@@ -19,7 +19,9 @@ import {
   modelLoaded,
   MODELS,
   open,
+  PAUSE_KEY,
   read,
+  READ_KEY,
   restart,
   set,
   state,
@@ -152,6 +154,25 @@ test("settings: the speed changes the audio", async () => {
   await set("Speech Speed", "2×");
   const { audioSeconds: fast } = await readToEnd(SHORT_TEXT);
   expect(fast, "seconds of audio at 2×").toBeLessThan(normal * 0.7);
+});
+
+test("settings: the pause shortcut changes during a read", async () => {
+  const setReadShortcut = (binding: string) =>
+    mainWindow(currentSession()).invoke("change_binding", {
+      id: "speak",
+      binding,
+    });
+  await open("general");
+  await read(LONG_TEXT);
+  await set("Play/Pause Shortcut", "off");
+  // Another shortcut can take the key only after Parrot releases it.
+  expect(await setReadShortcut(PAUSE_KEY.shortcut)).toMatchObject({
+    success: true,
+  });
+  await setReadShortcut(READ_KEY.shortcut);
+  await set("Play/Pause Shortcut", "on");
+  await control("pause", true);
+  await control("stop", true);
 });
 
 test("settings: the overlay can be turned off", async () => {

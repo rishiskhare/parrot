@@ -13,10 +13,13 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::Shortcut;
 
 use crate::managers::tts::TTSManager;
-use crate::settings::{self, get_settings, ModelUnloadTimeout, OverlayPosition, ShortcutBinding};
+use crate::settings::{self, ModelUnloadTimeout, OverlayPosition, ShortcutBinding};
 use crate::tray;
 
-use tauri_impl::{register_shortcut, unregister_shortcut, validate_shortcut};
+pub use tauri_impl::{register_play_pause_shortcut, unregister_play_pause_shortcut};
+use tauri_impl::{
+    register_shortcut, sync_play_pause_shortcut, unregister_shortcut, validate_shortcut,
+};
 
 /// Registers the saved shortcuts with Tauri's global-shortcut plugin.
 pub fn init_shortcuts(app: &AppHandle) {
@@ -67,31 +70,6 @@ fn shortcut_in_use(
                 .parse::<Shortcut>()
                 .is_ok_and(|s| s == *shortcut)
     })
-}
-
-fn play_pause_disabled(settings: &settings::AppSettings) -> bool {
-    settings
-        .bindings
-        .get(settings::PLAY_PAUSE_BINDING)
-        .is_none_or(|binding| binding.current_binding.eq_ignore_ascii_case("disabled"))
-}
-
-/// Register the play/pause shortcut (called when speaking starts)
-pub fn register_play_pause_shortcut(app: &AppHandle) {
-    let settings = get_settings(app);
-    if play_pause_disabled(&settings) {
-        return;
-    }
-    tauri_impl::register_play_pause_shortcut(app);
-}
-
-/// Unregister the play/pause shortcut (called when speaking stops)
-pub fn unregister_play_pause_shortcut(app: &AppHandle) {
-    let settings = get_settings(app);
-    if play_pause_disabled(&settings) {
-        return;
-    }
-    tauri_impl::unregister_play_pause_shortcut(app);
 }
 
 // ============================================================================
@@ -163,13 +141,14 @@ pub fn change_binding(
         }
     };
 
-    // Dynamically-managed shortcuts: just update settings without re-registering.
-    // They are registered/unregistered based on TTS lifecycle state.
+    // Play/pause is registered only while speech plays, so a change applies now
+    // only during a read.
     if id == settings::PLAY_PAUSE_BINDING {
         if let Some(mut b) = settings.bindings.get(&id).cloned() {
             b.current_binding = binding;
             settings.bindings.insert(id.clone(), b.clone());
             settings::write_settings(&app, settings);
+            sync_play_pause_shortcut(&app);
             return Ok(BindingResponse {
                 success: true,
                 binding: Some(b.clone()),
@@ -185,13 +164,15 @@ pub fn change_binding(
     }
 
     // Create an updated binding
-    let mut updated_binding = binding_to_modify;
+    let mut updated_binding = binding_to_modify.clone();
     updated_binding.current_binding = binding;
 
     // Register the new binding
     if let Err(e) = register_shortcut(&app, updated_binding.clone()) {
         let error_msg = format!("Failed to register shortcut: {}", e);
         error!("change_binding error: {}", error_msg);
+        // The settings still hold the old shortcut, so keep it working.
+        let _ = register_shortcut(&app, binding_to_modify);
         return Ok(BindingResponse {
             success: false,
             binding: None,
