@@ -444,19 +444,27 @@ fn canonicalize_espeak_stdin_payload(input: &str) -> Cow<'_, str> {
     }
 }
 
+/// Whether espeak-ng is on the PATH. Tests that need it skip themselves
+/// without it, except in CI, where a skipped test would look like a pass.
+#[cfg(test)]
+pub(super) fn espeak_available() -> bool {
+    let available = Command::new("espeak-ng").arg("--version").output().is_ok();
+    assert!(
+        available || std::env::var_os("CI").is_none(),
+        "espeak-ng must be on the PATH in CI"
+    );
+    available
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        canonicalize_espeak_stdin_payload, clean_espeak_output, espeak_data_path_arg,
-        map_espeak_to_kokoro, phoneme_string, phonemize, phonemize_words, run_espeak,
-        split_text_parts, EspeakConfig, EspeakOutput, TextPart, ESPEAK_SEGMENT_SEPARATOR,
+        canonicalize_espeak_stdin_payload, clean_espeak_output, espeak_available,
+        espeak_data_path_arg, map_espeak_to_kokoro, phoneme_string, phonemize, phonemize_words,
+        run_espeak, split_text_parts, EspeakConfig, EspeakOutput, TextPart,
+        ESPEAK_SEGMENT_SEPARATOR,
     };
     use crate::model_families::kokoro::vocab::hardcoded_vocab;
-    use std::process::Command;
-
-    fn espeak_available() -> bool {
-        Command::new("espeak-ng").arg("--version").output().is_ok()
-    }
 
     #[test]
     fn passes_long_espeak_data_paths_relative_to_their_parent() {
