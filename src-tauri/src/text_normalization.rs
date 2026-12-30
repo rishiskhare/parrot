@@ -514,11 +514,14 @@ fn strip_html_tags(html: &str) -> String {
             '>' => in_tag = false,
             _ if in_tag => {}
             '&' => {
-                // An `&` that starts no known entity is plain text.
-                let entity = rest
-                    .split_once(';')
-                    .and_then(|(name, after)| Some((decode_html_entity(name)?, after)));
-                if let Some((decoded, after)) = entity {
+                // An `&` that starts no known entity is plain text. Looking no
+                // further than the name keeps many of them fast.
+                let name_end = rest
+                    .find(|c: char| !c.is_ascii_alphanumeric() && c != '#')
+                    .unwrap_or(rest.len());
+                let (name, after) = rest.split_at(name_end);
+                let entity = after.strip_prefix(';').zip(decode_html_entity(name));
+                if let Some((after, decoded)) = entity {
                     out.push_str(&decoded);
                     rest = after;
                 } else {
@@ -680,6 +683,15 @@ fn main() {
             ),
             "Tom & Jerry went to the big market; AT&T & others stayed home."
         );
+    }
+
+    #[test]
+    fn many_plain_ampersands_in_html_stay_fast() {
+        let html = format!("<div>{}</div>", "& ".repeat(800_000));
+        let start = std::time::Instant::now();
+        normalize_text_for_tts(&html);
+        // Scanning to the end of the text for each `&` takes far longer.
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 
     #[test]
