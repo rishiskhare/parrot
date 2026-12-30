@@ -176,6 +176,8 @@ export const useSettingsStore = create<SettingsStore>()(
               : null,
           }));
         }
+        // The backend can save a setting and then fail to apply it.
+        await get().refreshSettings();
       } finally {
         setUpdating(updateKey, false);
       }

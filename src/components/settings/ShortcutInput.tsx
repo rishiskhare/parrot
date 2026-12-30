@@ -196,7 +196,8 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
 
   // Start recording a new shortcut
   const startRecording = async () => {
-    if (isRecording) return;
+    // A change that finishes during a recording would end it.
+    if (isRecording || isUpdating(`binding_${shortcutId}`)) return;
 
     // Suspend current binding to avoid firing while recording
     isSuspended.current = true;

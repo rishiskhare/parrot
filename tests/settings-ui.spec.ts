@@ -1,5 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
-import { mockTauri, invokeCalls } from "./tauri-mock";
+import {
+  defaultSettings,
+  invokeCalls,
+  mockTauri,
+  setResponse,
+} from "./tauri-mock";
 
 const sections = ["General", "Models", "Advanced", "History", "About"];
 
@@ -78,6 +83,27 @@ test.describe("Settings UI (mocked Tauri backend)", () => {
       "reset_binding",
     ]);
   });
+
+  test("a shortcut can't be recorded until its reset finishes", async ({
+    page,
+  }) => {
+    await mockTauri(page, {
+      reset_binding: { success: true, binding: null, error: null },
+    });
+    await page.goto("/");
+    const shortcut = page.getByRole("main").getByText("Ctrl + Space");
+    await expect(shortcut).toBeVisible();
+    // The reset ends by reloading the settings.
+    await setResponse(page, "get_app_settings", { __pending: true });
+    const reset = page
+      .getByRole("group", { name: "Read Aloud Shortcut" })
+      .getByRole("button", { name: "Reset to default" });
+    await reset.click();
+    await expect(reset).toBeDisabled();
+    await shortcut.click();
+
+    expect(await bindingCalls(page)).toEqual(["reset_binding"]);
+  });
 });
 
 test.describe("A change the backend rejects", () => {
@@ -95,6 +121,31 @@ test.describe("A change the backend rejects", () => {
       .poll(async () => (await invokeCalls(page)).map((call) => call.cmd))
       .toContain("change_model_unload_timeout_setting");
     await expect(setting.getByRole("button", { name: "Never" })).toBeEnabled();
+  });
+
+  test("shows the new value if the backend saved it anyway", async ({
+    page,
+  }) => {
+    await mockTauri(page, {
+      update_history_retention_period: { __error: "database is locked" },
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    const setting = page.getByRole("group", { name: "Keep History" });
+    await setting.getByRole("button", { name: "Last 3 entries" }).click();
+    // The backend saves the setting, then fails to delete old entries.
+    await setResponse(page, "get_app_settings", {
+      ...defaultSettings,
+      history_retention_period: "never",
+    });
+    await page.getByRole("option", { name: "Forever" }).click();
+
+    await expect
+      .poll(async () => (await invokeCalls(page)).map((call) => call.cmd))
+      .toContain("update_history_retention_period");
+    await expect(
+      setting.getByRole("button", { name: "Forever" }),
+    ).toBeEnabled();
   });
 
   test("says why a shortcut can't be turned on", async ({ page }) => {
