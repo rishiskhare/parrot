@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useCallback, useEffect, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { getKeyName, formatKeyCombination } from "../../lib/utils/keyboard";
 import { ResetButton } from "../ui/ResetButton";
@@ -24,17 +24,58 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
   const [recordedKeys, setRecordedKeys] = useState<string[]>([]);
   const [isRecording, setIsRecording] = useState(false);
   const [originalBinding, setOriginalBinding] = useState<string>("");
-  const recordingRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
+  // True from suspending the shortcut until recording ends.
+  const isSuspended = useRef(false);
   const osType = useOsType();
 
   const bindings = getSetting("bindings") || {};
 
+  // Leaving the page while recording must not leave the shortcut suspended.
+  useEffect(
+    () => () => {
+      if (isSuspended.current) {
+        commands.resumeBinding(shortcutId).catch(console.error);
+      }
+    },
+    [shortcutId],
+  );
+
   const stopRecording = () => {
+    isSuspended.current = false;
     setIsRecording(false);
     setKeyPressed([]);
     setRecordedKeys([]);
     setOriginalBinding("");
   };
+
+  // Applies a change and ends any recording. A failed change is reported, and
+  // the shortcut that recording suspended is restored.
+  const changeShortcut = useCallback(
+    async (change: () => Promise<void>) => {
+      try {
+        await change();
+      } catch (error) {
+        console.error("Failed to change binding:", error);
+        toast.error(
+          t("settings.general.shortcut.errors.set", {
+            error: String(error),
+          }),
+        );
+
+        if (originalBinding) {
+          try {
+            await updateBinding(shortcutId, originalBinding);
+          } catch (resetError) {
+            console.error("Failed to reset binding:", resetError);
+            toast.error(t("settings.general.shortcut.errors.reset"));
+          }
+        }
+      }
+      stopRecording();
+    },
+    [originalBinding, shortcutId, updateBinding, t],
+  );
 
   useEffect(() => {
     // Only add event listeners while recording
@@ -117,34 +158,15 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
         });
         const newShortcut = sortedKeys.join("+");
 
-        try {
-          await updateBinding(shortcutId, newShortcut);
-        } catch (error) {
-          console.error("Failed to change binding:", error);
-          toast.error(
-            t("settings.general.shortcut.errors.set", {
-              error: String(error),
-            }),
-          );
-
-          // Reset to original binding on error
-          if (originalBinding) {
-            try {
-              await updateBinding(shortcutId, originalBinding);
-            } catch (resetError) {
-              console.error("Failed to reset binding:", resetError);
-              toast.error(t("settings.general.shortcut.errors.reset"));
-            }
-          }
-        }
-        stopRecording();
+        await changeShortcut(() => updateBinding(shortcutId, newShortcut));
       }
     };
 
-    // Clicking outside cancels recording.
+    // Clicking outside cancels recording. Reset and the on/off switch end it
+    // themselves.
     const handleClickOutside = async (e: MouseEvent) => {
       if (cleanup) return;
-      const element = recordingRef.current;
+      const element = controlsRef.current;
       if (element && !element.contains(e.target as Node)) {
         await cancelRecording();
       }
@@ -167,6 +189,7 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
     shortcutId,
     originalBinding,
     updateBinding,
+    changeShortcut,
     osType,
     t,
   ]);
@@ -176,6 +199,7 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
     if (isRecording) return;
 
     // Suspend current binding to avoid firing while recording
+    isSuspended.current = true;
     await commands.suspendBinding(shortcutId).catch(console.error);
 
     // Store the original binding to restore if canceled
@@ -212,13 +236,12 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
   const isShortcutDisabled =
     allowDisable && binding.current_binding === "disabled";
 
-  const handleToggleEnable = async () => {
-    if (isShortcutDisabled) {
-      await resetBinding(shortcutId);
-    } else {
-      await updateBinding(shortcutId, "disabled");
-    }
-  };
+  const handleReset = () => changeShortcut(() => resetBinding(shortcutId));
+
+  const handleToggleEnable = () =>
+    isShortcutDisabled
+      ? handleReset()
+      : changeShortcut(() => updateBinding(shortcutId, "disabled"));
 
   return (
     <SettingContainer
@@ -226,14 +249,11 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
       description={translatedDescription}
       className={allowDisable ? "min-h-[46px]" : undefined}
     >
-      <div className="flex items-center space-x-2 min-h-7">
+      <div ref={controlsRef} className="flex items-center space-x-2 min-h-7">
         {!isShortcutDisabled && (
           <div className="flex items-center space-x-1">
             {isRecording ? (
-              <div
-                ref={recordingRef}
-                className="px-2 py-1 text-sm font-semibold border border-logo-primary bg-logo-primary/30 rounded-md"
-              >
+              <div className="px-2 py-1 text-sm font-semibold border border-logo-primary bg-logo-primary/30 rounded-md">
                 {formatCurrentKeys()}
               </div>
             ) : (
@@ -245,7 +265,7 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
               </div>
             )}
             <ResetButton
-              onClick={() => resetBinding(shortcutId)}
+              onClick={handleReset}
               disabled={isUpdating(`binding_${shortcutId}`)}
             />
           </div>
