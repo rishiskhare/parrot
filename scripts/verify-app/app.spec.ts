@@ -10,7 +10,6 @@ import {
   control,
   currentSession,
   DATA,
-  desktop,
   finishedReads,
   historyEntries,
   lastRead,
@@ -19,10 +18,8 @@ import {
   menu,
   modelLoaded,
   MODELS,
-  NO_PAUSE_SHORTCUT,
   open,
   read,
-  requireDesktop,
   restart,
   set,
   state,
@@ -40,9 +37,8 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const readCount = () => finishedReads(currentSession()).length;
 
 test.beforeAll(async () => {
-  // The first run compiles the app and may download the voice models.
+  // The first run compiles the app.
   test.setTimeout(30 * 60_000);
-  requireDesktop();
   await launch("kokoro", MODELS);
 });
 
@@ -93,7 +89,6 @@ for (const useShortcut of [false, true]) {
   const how = useShortcut ? "shortcut" : "buttons";
 
   test(`read aloud: pauses with the ${how}`, async () => {
-    test.skip(useShortcut && !desktop.pauseKey, NO_PAUSE_SHORTCUT);
     await read(LONG_TEXT);
     const paused = await control("pause", useShortcut);
     await sleep(PAUSE_SECONDS * 1000);
