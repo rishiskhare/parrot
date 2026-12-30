@@ -146,10 +146,16 @@ pub fn sync_play_pause_shortcut(app: &AppHandle) {
         if keys(&registered) == keys(&wanted) {
             return;
         }
-        if let Some(previous) = registered.take() {
+        // Register the new shortcut first, so the previous one goes on working
+        // if the system refuses it.
+        if let Some(binding) = &wanted {
+            if register_shortcut(&app, binding.clone()).is_err() {
+                return;
+            }
+        }
+        if let Some(previous) = std::mem::replace(&mut *registered, wanted) {
             let _ = unregister_shortcut(&app, previous);
         }
-        *registered = wanted.filter(|binding| register_shortcut(&app, binding.clone()).is_ok());
     });
 }
 
