@@ -1,4 +1,4 @@
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 pub fn normalize_text_for_tts(text: &str) -> String {
     if text.trim().is_empty() {
@@ -31,6 +31,8 @@ struct SpeechTextRenderer {
     image_stack: Vec<ImageContext>,
     quote_depth: usize,
     skip_code_block_depth: usize,
+    /// The text of the indented block being read.
+    indented_block: Option<String>,
     table_cell_index: usize,
     /// Set when the previous event was raw text: whether it ended in whitespace.
     prev_text_trailing_ws: Option<bool>,
@@ -61,6 +63,10 @@ impl SpeechTextRenderer {
             // pulldown-cmark splits text at smart quotes and entities, so keep the
             // source whitespace between adjacent text events instead of guessing.
             Event::Text(text) => {
+                if let Some(block) = self.indented_block.as_mut() {
+                    block.push_str(&text);
+                    return;
+                }
                 if self.skip_code_block_depth == 0 {
                     let join =
                         prev_text_trailing_ws.map(|ws| ws || text.starts_with(char::is_whitespace));
@@ -111,7 +117,13 @@ impl SpeechTextRenderer {
                 }
                 self.quote_depth += 1;
             }
-            Tag::CodeBlock(_) => {
+            // Selected text is often plain text with indented paragraphs, which
+            // Markdown treats as code.
+            Tag::CodeBlock(CodeBlockKind::Indented) => {
+                self.push_block_break();
+                self.indented_block = Some(String::new());
+            }
+            Tag::CodeBlock(CodeBlockKind::Fenced(_)) => {
                 self.push_block_break();
                 self.push_text("Code example omitted.");
                 self.push_block_break();
@@ -177,7 +189,11 @@ impl SpeechTextRenderer {
                 self.push_block_break();
             }
             TagEnd::CodeBlock => {
-                self.skip_code_block_depth = self.skip_code_block_depth.saturating_sub(1);
+                if let Some(block) = self.indented_block.take() {
+                    self.push_indented_block(&block);
+                } else {
+                    self.skip_code_block_depth = self.skip_code_block_depth.saturating_sub(1);
+                }
             }
             TagEnd::List(_) => {
                 self.list_stack.pop();
@@ -224,6 +240,21 @@ impl SpeechTextRenderer {
             | TagEnd::MetadataBlock(_) => {}
             _ => {}
         }
+    }
+
+    /// Pushes the paragraphs of an indented block, which blank lines separate.
+    fn push_indented_block(&mut self, block: &str) {
+        for line in block.lines() {
+            if line.trim().is_empty() {
+                self.ensure_terminal_punctuation();
+                self.push_block_break();
+            } else {
+                self.push_space();
+                self.push_text(line);
+            }
+        }
+        self.ensure_terminal_punctuation();
+        self.push_block_break();
     }
 
     fn push_text(&mut self, text: &str) {
@@ -474,45 +505,28 @@ fn simplify_url_for_speech(url: &str) -> String {
 fn strip_html_tags(html: &str) -> String {
     let mut out = String::new();
     let mut in_tag = false;
-    let mut entity = String::new();
-    let mut in_entity = false;
+    let mut rest = html;
 
-    for ch in html.chars() {
-        if in_entity {
-            if ch == ';' {
-                if let Some(decoded) = decode_html_entity(&entity) {
-                    out.push_str(&decoded);
-                } else {
-                    out.push('&');
-                    out.push_str(&entity);
-                    out.push(';');
-                }
-                entity.clear();
-                in_entity = false;
-                continue;
-            }
-
-            if entity.len() < 16 {
-                entity.push(ch);
-            }
-            continue;
-        }
-
+    while let Some(ch) = rest.chars().next() {
+        rest = &rest[ch.len_utf8()..];
         match ch {
             '<' => in_tag = true,
             '>' => in_tag = false,
-            '&' if !in_tag => {
-                in_entity = true;
-                entity.clear();
+            _ if in_tag => {}
+            '&' => {
+                // An `&` that starts no known entity is plain text.
+                let entity = rest
+                    .split_once(';')
+                    .and_then(|(name, after)| Some((decode_html_entity(name)?, after)));
+                if let Some((decoded, after)) = entity {
+                    out.push_str(&decoded);
+                    rest = after;
+                } else {
+                    out.push('&');
+                }
             }
-            _ if !in_tag => out.push(ch),
-            _ => {}
+            _ => out.push(ch),
         }
-    }
-
-    if in_entity {
-        out.push('&');
-        out.push_str(&entity);
     }
 
     normalize_inline_whitespace(&out)
@@ -596,6 +610,16 @@ fn main() {
     }
 
     #[test]
+    fn reads_indented_paragraphs() {
+        assert_eq!(
+            normalize_text_for_tts(
+                "First paragraph.\n\n    A second one\n    on two lines\n\n    A third one\n\nThe end."
+            ),
+            "First paragraph.\n\nA second one on two lines.\n\nA third one.\n\nThe end."
+        );
+    }
+
+    #[test]
     fn preserves_ordered_list_and_task_list_structure() {
         let markdown = r#"
 1. Install dependencies
@@ -646,6 +670,16 @@ fn main() {
 
         let spoken = normalize_text_for_tts(markdown);
         assert!(spoken.contains("AT&T uses smart quotes: ’hello’ and — dash."));
+    }
+
+    #[test]
+    fn keeps_text_after_a_plain_ampersand_in_html() {
+        assert_eq!(
+            normalize_text_for_tts(
+                "<div>Tom & Jerry went to the big market; AT&T &amp; others stayed home.</div>"
+            ),
+            "Tom & Jerry went to the big market; AT&T & others stayed home."
+        );
     }
 
     #[test]
