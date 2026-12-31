@@ -1,0 +1,248 @@
+// Checks the real app the way a user uses it. Each check makes the reads it
+// needs, so it can run alone. After a failure, Playwright starts a new copy of
+// the app for the next check.
+import { expect, test } from "@playwright/test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  cleanup,
+  click,
+  control,
+  currentSession,
+  DATA,
+  finishedReads,
+  historyEntries,
+  lastRead,
+  launch,
+  mainWindow,
+  menu,
+  modelLoaded,
+  MODELS,
+  open,
+  PAUSE_KEY,
+  read,
+  READ_KEY,
+  readRestarts,
+  restart,
+  set,
+  state,
+  TAURI,
+} from "./control";
+
+const SHORT_TEXT = "Parrot reads this short sentence.";
+const LONG_TEXT =
+  "This is the first sentence of the text. Here comes the second sentence of the text. The third sentence follows right after it. The fourth sentence ends the text.";
+const PAUSE_SECONDS = 4;
+/** An RMS level that silence stays below. */
+const SILENCE = 0.005;
+
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const readCount = () => finishedReads(currentSession()).length;
+
+test.beforeAll(async () => {
+  // The first run compiles the app.
+  test.setTimeout(30 * 60_000);
+  await launch("kokoro", MODELS);
+});
+
+test.afterAll(cleanup);
+
+async function waitForRead(countBefore: number) {
+  await expect
+    .poll(readCount, { message: "the read finishes", timeout: 60_000 })
+    .toBeGreaterThan(countBefore);
+}
+
+/** Reads `text` to its end and returns the read that Parrot saved. */
+async function readToEnd(text: string) {
+  const before = readCount();
+  await read(text);
+  await waitForRead(before);
+  const saved = await lastRead(currentSession());
+  expect(saved?.text, "the text in the history").toBe(text);
+  expect(saved!.loudness, "loudness").toBeGreaterThan(SILENCE);
+  return saved!;
+}
+
+test("settings: every page opens", async () => {
+  const { version } = JSON.parse(
+    readFileSync(join(TAURI, "tauri.conf.json"), "utf8"),
+  );
+  const { settings: general } = await open("general");
+  expect(Object.keys(general)).toContain("Read Aloud Shortcut");
+  expect(Object.keys(general)).toContain("Voice");
+  const { text: models } = await open("models");
+  expect(models).toContain("Kokoro-82M");
+  expect(models).toContain("Phonon-31M");
+  const { settings: advanced } = await open("advanced");
+  expect(advanced["Speech Speed"]).toBe("1×");
+  const { text: history } = await open("history");
+  expect(history).toContain("No spoken text yet");
+  const { settings: about } = await open("about");
+  expect(about["Version"]).toBe(`v${version}`);
+});
+
+test("read aloud: speaks and saves the selected text", async () => {
+  await readToEnd(SHORT_TEXT);
+  const { overlay } = await state(true);
+  expect(overlay.visible, "overlay visible after the read").toBe(false);
+});
+
+for (const useShortcut of [false, true]) {
+  const how = useShortcut ? "shortcut" : "buttons";
+
+  test(`read aloud: pauses with the ${how}`, async () => {
+    await read(LONG_TEXT);
+    const paused = await control("pause", useShortcut);
+    await sleep(PAUSE_SECONDS * 1000);
+    const { overlay } = await state(false);
+    expect(overlay.visible, "overlay visible during the pause").toBe(true);
+    expect(overlay.text, "caption during the pause").toBe(paused.overlay.text);
+    await control("resume", useShortcut);
+    const { lastRead } = await state(true);
+    expect(lastRead?.text, "the text in the history").toBe(LONG_TEXT);
+    expect(
+      lastRead!.waitedSeconds,
+      "seconds the audio waited",
+    ).toBeGreaterThanOrEqual(PAUSE_SECONDS);
+  });
+
+  test(`read aloud: stops with the ${how}`, async () => {
+    const before = readCount();
+    // Its audio lasts about 5 seconds. A hidden overlay doesn't prove that the
+    // audio stopped, so wait until it would have ended.
+    await read("This is a sentence to stop. Here comes the second sentence.");
+    await control("stop", useShortcut);
+    await sleep(8000);
+    const { overlay, finishedReads: after } = await state(false);
+    expect(overlay.visible, "overlay visible after the stop").toBe(false);
+    expect(after, "finished reads").toBe(before);
+  });
+}
+
+/** Chooses an item in an overlay menu during a read, which must then go on. */
+async function changeDuringRead(name: string, item: string) {
+  const before = readCount();
+  const restartsBefore = readRestarts(currentSession());
+  await read(LONG_TEXT);
+  await menu(name, item);
+  const { finishedReads: after, lastRead } = await state(true);
+  expect(after, "finished reads").toBe(before + 1);
+  expect(readRestarts(currentSession()), "restarted reads").toBe(
+    restartsBefore + 1,
+  );
+  expect(lastRead, "the read in the history").not.toBeNull();
+  // The change restarts the read at the current sentence.
+  expect(LONG_TEXT.endsWith(lastRead!.text), lastRead!.text).toBe(true);
+  expect(lastRead!.loudness, "loudness").toBeGreaterThan(SILENCE);
+}
+
+test("overlay: the speed menu changes a read", async () => {
+  await changeDuringRead("speed", "1.5×");
+  const { settings } = JSON.parse(
+    readFileSync(join(DATA, "settings_store.json"), "utf8"),
+  );
+  expect(settings.tts_speed).toBe(1.5);
+});
+
+test("overlay: the model menu changes a read", async () => {
+  await changeDuringRead("model", "Phonon-31M");
+  expect(await modelLoaded(currentSession())).toBe("phonon");
+  await changeDuringRead("model", "Kokoro-82M");
+  expect(await modelLoaded(currentSession())).toBe("kokoro");
+});
+
+test("settings: the speed changes the audio", async () => {
+  await open("advanced");
+  await set("Speech Speed", "1×");
+  const { audioSeconds: normal } = await readToEnd(SHORT_TEXT);
+  await set("Speech Speed", "2×");
+  const { audioSeconds: fast } = await readToEnd(SHORT_TEXT);
+  expect(fast, "seconds of audio at 2×").toBeLessThan(normal * 0.7);
+});
+
+test("settings: the pause shortcut changes during a read", async () => {
+  const setShortcut = (id: "speak" | "play_pause", binding: string) =>
+    mainWindow(currentSession()).invoke("change_binding", { id, binding });
+  await open("general");
+  await read(LONG_TEXT);
+  await set("Play/Pause Shortcut", "off");
+  // Another shortcut can take the key only after Parrot releases it.
+  expect(await setShortcut("speak", PAUSE_KEY.shortcut)).toMatchObject({
+    success: true,
+  });
+  await setShortcut("speak", READ_KEY.shortcut);
+  await set("Play/Pause Shortcut", "on");
+  await control("pause", true);
+  // macOS can't register F21, so the old key must go on working.
+  await setShortcut("play_pause", "ctrl+alt+shift+f21");
+  await control("resume", true);
+  await control("stop", true);
+  await setShortcut("play_pause", PAUSE_KEY.shortcut);
+});
+
+test("settings: the overlay can be turned off", async () => {
+  await open("advanced");
+  await set("Show Overlay", "off");
+  const before = readCount();
+  const { overlay } = await read(SHORT_TEXT);
+  expect(overlay.visible, "overlay visible although it is off").toBe(false);
+  await waitForRead(before);
+  await set("Show Overlay", "on");
+});
+
+test("history: plays, saves, limits and deletes entries", async () => {
+  const savedText = "This entry stays in the history.";
+  const contents = async () => {
+    const entries = await historyEntries(currentSession());
+    return {
+      saved: entries.filter((e) => e.saved).map((e) => e.text),
+      unsaved: entries.filter((e) => !e.saved).length,
+      audioFiles: readdirSync(join(DATA, "audio")).length,
+    };
+  };
+
+  await readToEnd(savedText);
+  const { text: page } = await open("history");
+  expect(page).toContain(savedText);
+  await click("Play");
+  await expect
+    .poll(
+      () =>
+        mainWindow(currentSession()).run<number>(
+          `return document.querySelector("audio").currentTime;`,
+        ),
+      { message: "the entry's audio plays" },
+    )
+    .toBeGreaterThan(0.3);
+  await click("Save entry");
+  await expect.poll(async () => (await contents()).saved).toEqual([savedText]);
+
+  // Four newer entries, so the limit of three would remove the saved one too.
+  for (let i = 0; i < 4; i++) await readToEnd(SHORT_TEXT);
+  await open("advanced");
+  await set("Keep History", "Last 3 entries");
+  await expect
+    .poll(contents)
+    .toEqual({ saved: [savedText], unsaved: 3, audioFiles: 4 });
+  const { text } = await open("history");
+  expect(text).toContain(savedText);
+  await click("Delete entry");
+  await expect
+    .poll(contents)
+    .toEqual({ saved: [savedText], unsaved: 2, audioFiles: 3 });
+});
+
+test("settings: changes survive a restart", async () => {
+  await open("advanced");
+  await set("Unload Model", "After 1 hour");
+  // What the pages show, and what the app holds.
+  const values = async () => ({
+    general: (await open("general")).settings,
+    advanced: (await open("advanced")).settings,
+    app: await mainWindow(currentSession()).invoke("get_app_settings"),
+  });
+  const before = await values();
+  await restart();
+  expect(await values()).toEqual(before);
+});

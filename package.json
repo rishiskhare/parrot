@@ -17,7 +17,10 @@
     "format:frontend": "prettier --write .",
     "format:backend": "cd src-tauri && cargo fmt",
     "test:playwright": "playwright test",
-    "test:playwright:ui": "playwright test --ui"
+    "test:playwright:ui": "playwright test --ui",
+    "verify": "bun run lint && bun run typecheck && vite build && bun run check:tauri-versions && bun run format:check && bun run test:playwright && bun run verify:rust",
+    "verify:app": "playwright test --config scripts/verify-app",
+    "verify:rust": "cd src-tauri && export CI=1 CARGO_BUILD_WARNINGS=deny && cargo test --locked && cargo clippy --all-targets --locked --features webdriver -- -D warnings"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

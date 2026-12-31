@@ -100,7 +100,36 @@ Sort of. macOS has Speak Selection (`Option+Esc`), but its voices sound robotic,
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [Open an issue](https://github.com/rishiskhare/parrot/issues), or see [CONTRIBUTING.md](CONTRIBUTING.md) to build Parrot from source.
+Bug reports and pull requests are welcome. For a new feature, [open an issue](https://github.com/rishiskhare/parrot/issues) first. Before you send a pull request, run the checks in [AGENTS.md](AGENTS.md). Contributions are licensed under the [MIT License](LICENSE).
+
+### Build from source
+
+1. Install [Rust](https://rustup.rs/) with rustup, [Bun](https://bun.sh/), and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
+2. On Linux, also install the packages below.
+3. Run `bun install`, then `bun run tauri dev`.
+
+<details>
+<summary>Linux packages</summary>
+
+```bash
+# Ubuntu/Debian
+sudo apt update
+sudo apt install build-essential libasound2-dev pkg-config libssl-dev \
+  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+  librsvg2-dev libgtk-layer-shell0 libgtk-layer-shell-dev patchelf
+
+# Fedora/RHEL
+sudo dnf groupinstall "Development Tools"
+sudo dnf install alsa-lib-devel pkgconf openssl-devel \
+  gtk3-devel webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel \
+  gtk-layer-shell gtk-layer-shell-devel
+
+# Arch Linux
+sudo pacman -S base-devel alsa-lib pkgconf openssl \
+  gtk3 webkit2gtk-4.1 libappindicator-gtk3 librsvg gtk-layer-shell
+```
+
+</details>
 
 ## Credits and license
 

@@ -64,6 +64,7 @@ export async function mockTauri(
 
       const mockWindow = window as unknown as MockWindow;
       mockWindow.__invokeCalls = calls;
+      mockWindow.__responses = responses;
       mockWindow.__TAURI_OS_PLUGIN_INTERNALS__ = {
         platform: "linux",
         os_type: "linux",
@@ -98,6 +99,12 @@ export async function mockTauri(
               "__error" in response
             )
               throw response.__error;
+            if (
+              response &&
+              typeof response === "object" &&
+              "__pending" in response
+            )
+              return new Promise(() => {});
             return response;
           }
           if (cmd === "plugin:event|listen") return nextId++;
@@ -108,6 +115,21 @@ export async function mockTauri(
       };
     },
     { settings: defaultSettings, overrides },
+  );
+}
+
+/**
+ * Changes a command's reply after the page has loaded. As in `mockTauri`,
+ * `{ __error }` rejects the call. `{ __pending: true }` never answers it.
+ */
+export async function setResponse(page: Page, cmd: string, response: unknown) {
+  await page.evaluate(
+    ([cmd, response]) => {
+      const mockWindow = window as unknown as MockWindow;
+      const responses = mockWindow.__responses as Record<string, unknown>;
+      responses[cmd] = response;
+    },
+    [cmd, response] as const,
   );
 }
 

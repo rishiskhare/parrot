@@ -66,7 +66,8 @@ export const HistorySettings: React.FC = () => {
 
   const toggleSaved = async (id: number) => {
     try {
-      await commands.toggleHistoryEntrySaved(id);
+      const result = await commands.toggleHistoryEntrySaved(id);
+      if (result.status === "error") throw new Error(result.error);
       // No need to reload here - the event listener will handle it
     } catch (error) {
       console.error("Failed to toggle saved status:", error);
@@ -108,7 +109,8 @@ export const HistorySettings: React.FC = () => {
 
   const deleteAudioEntry = async (id: number) => {
     try {
-      await commands.deleteHistoryEntry(id);
+      const result = await commands.deleteHistoryEntry(id);
+      if (result.status === "error") throw new Error(result.error);
     } catch (error) {
       console.error("Failed to delete audio entry:", error);
       throw error;
@@ -117,7 +119,8 @@ export const HistorySettings: React.FC = () => {
 
   const openHistoryFolder = async () => {
     try {
-      await commands.openHistoryFolder();
+      const result = await commands.openHistoryFolder();
+      if (result.status === "error") throw new Error(result.error);
     } catch (error) {
       console.error("Failed to open history folder:", error);
     }

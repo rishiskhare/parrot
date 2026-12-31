@@ -1,3 +1,6 @@
+#[cfg(all(feature = "webdriver", not(debug_assertions)))]
+compile_error!("The webdriver feature lets other programs control Parrot, so never release it.");
+
 mod action_coordinator;
 mod actions;
 mod audio;
@@ -280,21 +283,9 @@ fn initialize_core_logic(
     overlay::create_speaking_overlay(app_handle);
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    // Release builds unwind, so the app keeps running after a panic and has no
-    // console. Logging each panic, also caught ones, keeps its cause in the log.
-    let default_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        log::error!("{info}");
-        default_hook(info);
-    }));
-
-    // Parse console logging directives from RUST_LOG, falling back to info-level logging
-    // when the variable is unset
-    let console_filter = build_console_filter();
-
-    let specta_builder = Builder::<tauri::Wry>::new().commands(collect_commands![
+/// The commands the frontend can call.
+fn specta_builder() -> Builder<tauri::Wry> {
+    Builder::new().commands(collect_commands![
         shortcut::change_binding,
         shortcut::reset_binding,
         shortcut::change_start_hidden_setting,
@@ -338,15 +329,34 @@ pub fn run() {
         commands::history::delete_history_entry,
         commands::history::update_history_limit,
         commands::history::update_history_retention_period,
-    ]);
+    ])
+}
+
+/// How the commands are written to `src/bindings.ts`.
+#[cfg(any(debug_assertions, test))]
+fn bindings_language() -> specta_typescript::Typescript {
+    specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // Release builds unwind, so the app keeps running after a panic and has no
+    // console. Logging each panic, also caught ones, keeps its cause in the log.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("{info}");
+        default_hook(info);
+    }));
+
+    // Parse console logging directives from RUST_LOG, falling back to info-level logging
+    // when the variable is unset
+    let console_filter = build_console_filter();
+
+    let specta_builder = specta_builder();
 
     #[cfg(debug_assertions)] // <- Only export on non-release builds
     specta_builder
-        .export(
-            specta_typescript::Typescript::default()
-                .bigint(specta_typescript::BigIntExportBehavior::Number),
-            "../src/bindings.ts",
-        )
+        .export(bindings_language(), "../src/bindings.ts")
         .expect("Failed to export typescript bindings");
 
     let builder = tauri::Builder::default()
@@ -378,6 +388,9 @@ pub fn run() {
 
     #[cfg(target_os = "macos")]
     let builder = builder.plugin(tauri_nspanel::init());
+
+    #[cfg(feature = "webdriver")]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
 
     builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -449,4 +462,20 @@ pub fn run() {
         .invoke_handler(specta_builder.invoke_handler())
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bindings_language, specta_builder};
+
+    #[test]
+    fn typescript_bindings_match_the_commands() {
+        let generated = specta_builder().export_str(bindings_language()).unwrap();
+        // Git can check the file out with Windows line endings.
+        let committed = include_str!("../../src/bindings.ts").replace("\r\n", "\n");
+        assert!(
+            generated == committed,
+            "src/bindings.ts is out of date. Run `bun run tauri dev` to regenerate it, then commit it."
+        );
+    }
 }

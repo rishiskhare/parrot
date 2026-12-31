@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Tooltip } from "./Tooltip";
 
 interface SettingContainerProps {
@@ -23,6 +23,7 @@ export const SettingContainer: React.FC<SettingContainerProps> = ({
 }) => {
   const [showTooltip, setShowTooltip] = useState(false);
   const tooltipRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
 
   // Handle click outside to close tooltip
   useEffect(() => {
@@ -48,7 +49,10 @@ export const SettingContainer: React.FC<SettingContainerProps> = ({
 
   const heading = (
     <div className="flex items-center gap-2">
-      <h3 className={`text-sm font-medium ${disabled ? "opacity-50" : ""}`}>
+      <h3
+        id={titleId}
+        className={`text-sm font-medium ${disabled ? "opacity-50" : ""}`}
+      >
         {title}
       </h3>
       <div
@@ -94,7 +98,7 @@ export const SettingContainer: React.FC<SettingContainerProps> = ({
 
   if (layout === "stacked") {
     return (
-      <div className="px-4 p-2">
+      <div role="group" aria-labelledby={titleId} className="px-4 p-2">
         <div className="mb-2">{heading}</div>
         <div className="w-full">{children}</div>
       </div>
@@ -103,6 +107,8 @@ export const SettingContainer: React.FC<SettingContainerProps> = ({
 
   return (
     <div
+      role="group"
+      aria-labelledby={titleId}
       className={["flex items-center justify-between px-4 p-2", className]
         .filter(Boolean)
         .join(" ")}

@@ -4,6 +4,7 @@ import type {
   AppSettings as Settings,
   AudioDevice,
   LogLevel,
+  Result,
 } from "@/bindings";
 import { commands } from "@/bindings";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -50,7 +51,9 @@ const DEFAULT_AUDIO_DEVICE: AudioDevice = {
 };
 
 const settingUpdaters: {
-  [K in keyof Settings]?: (value: Settings[K]) => Promise<unknown>;
+  [K in keyof Settings]?: (
+    value: Settings[K],
+  ) => Promise<Result<unknown, string>>;
 } = {
   start_hidden: (value) => commands.changeStartHiddenSetting(value as boolean),
   autostart_enabled: (value) =>
@@ -157,15 +160,24 @@ export const useSettingsStore = create<SettingsStore>()(
 
         const updater = settingUpdaters[key];
         if (updater) {
-          await updater(value);
+          const result = await updater(value);
+          if (result.status === "error") {
+            throw new Error(result.error);
+          }
         } else if (key !== "bindings" && key !== "selected_model") {
           console.warn(`No handler for setting: ${String(key)}`);
         }
       } catch (error) {
         console.error(`Failed to update setting ${String(key)}:`, error);
         if (settings) {
-          set({ settings: { ...settings, [key]: originalValue } });
+          set((state) => ({
+            settings: state.settings
+              ? { ...state.settings, [key]: originalValue }
+              : null,
+          }));
         }
+        // The backend can save a setting and then fail to apply it.
+        await get().refreshSettings();
       } finally {
         setUpdating(updateKey, false);
       }
@@ -254,10 +266,14 @@ export const useSettingsStore = create<SettingsStore>()(
       setUpdating(updateKey, true);
 
       try {
-        await commands.resetBinding(id);
+        const result = await commands.resetBinding(id);
+        if (result.status === "error") {
+          throw new Error(result.error);
+        }
+        if (!result.data.success) {
+          throw new Error(result.data.error || "Failed to reset binding");
+        }
         await refreshSettings();
-      } catch (error) {
-        console.error(`Failed to reset binding ${id}:`, error);
       } finally {
         setUpdating(updateKey, false);
       }

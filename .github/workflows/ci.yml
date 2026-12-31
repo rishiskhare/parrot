@@ -96,7 +96,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libasound2-dev libssl-dev libgtk-layer-shell-dev
 
-      # The phonemizer tests skip themselves without espeak-ng.
+      # The phonemizer tests need espeak-ng, and fail in CI without it.
       - name: Build espeak-ng
         uses: ./.github/actions/build-espeak-ng
         with:
@@ -121,7 +121,7 @@ jobs:
       # Lints the Linux-only code, which macOS builds never compile.
       - name: Run Clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --all-targets --locked --features webdriver -- -D warnings
 
   # Lints the workflows, including the shell in run: steps (with shellcheck).
   actionlint:
@@ -150,18 +150,41 @@ jobs:
         with:
           manifest-path: src-tauri/Cargo.toml
 
-  # Lints the Windows- and macOS-only code, which the Linux job never compiles.
-  clippy:
+  # Tests and lints the Windows- and macOS-only code, which the Linux job never compiles.
+  rust-desktop:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      ESPEAK_DATA_PATH: ${{ github.workspace }}/src-tauri/resources
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Both come from the same source as the espeak-ng that build.yml bundles.
+      - name: Install espeak-ng (macOS)
+        if: runner.os == 'macOS'
+        run: brew install espeak-ng
+
+      - name: Install espeak-ng (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $msi = "$env:RUNNER_TEMP\espeak-ng.msi"
+          Invoke-WebRequest -Uri "https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi" -OutFile $msi
+          $expected = "7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9"
+          $actual = (Get-FileHash $msi -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "espeak-ng.msi SHA-256 is $actual, expected $expected" }
+          $installDir = "$env:RUNNER_TEMP\espeak-ng"
+          Start-Process msiexec -ArgumentList "/i",$msi,"/qn","INSTALLDIR=$installDir" -Wait -NoNewWindow
+          $bin = Get-ChildItem -Path $installDir -Recurse -Filter "espeak-ng.exe" | Select-Object -First 1
+          if (-not $bin) { throw "espeak-ng.exe not found after MSI install" }
+          $bin.DirectoryName >> $env:GITHUB_PATH
 
       - name: Install Rust
         run: rustup toolchain install
@@ -170,6 +193,28 @@ jobs:
         with:
           workspaces: "./src-tauri -> target"
 
+      - name: Run Rust tests (macOS)
+        if: runner.os == 'macOS'
+        working-directory: src-tauri
+        run: cargo test --locked
+
+      # Tauri needs version 6 of a Windows library, which an app asks for in its
+      # manifest. Tauri adds one to the app but not to the library's tests, which
+      # then can't start (tauri-apps/tauri#13419), so the linker adds it here.
+      # With --target, that setting doesn't affect build scripts.
+      # tauri-build 2.8 fixes this, so remove it with the update to Tauri 2.13.
+      - name: Run Rust tests (Windows)
+        if: runner.os == 'Windows'
+        working-directory: src-tauri
+        shell: bash
+        env:
+          LINKER_SETTING: >-
+            target.x86_64-pc-windows-msvc.rustflags=["-Clink-arg=/MANIFEST:EMBED",
+            "-Clink-arg=/MANIFESTDEPENDENCY:type='win32'
+            name='Microsoft.Windows.Common-Controls' version='6.0.0.0'
+            processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"]
+        run: cargo test --lib --locked --target x86_64-pc-windows-msvc --config "$LINKER_SETTING"
+
       - name: Run Clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --all-targets --locked --features webdriver -- -D warnings

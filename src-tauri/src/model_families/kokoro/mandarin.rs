@@ -331,13 +331,15 @@ fn tone(pitch: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model_families::kokoro::phonemizer::espeak_available;
     use crate::model_families::kokoro::vocab::hardcoded_vocab;
     use std::path::Path;
-    use std::process::Command;
 
     /// The bundled espeak-ng data, which defines the phoneme names.
     fn bundled_espeak() -> Option<EspeakConfig> {
-        Command::new("espeak-ng").arg("--version").output().ok()?;
+        if !espeak_available() {
+            return None;
+        }
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/espeak-ng-data");
         Some(EspeakConfig {
             bin_path: None,
