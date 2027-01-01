@@ -149,6 +149,28 @@ mod tests {
     }
 
     #[test]
+    fn reads_full_width_numbers_like_ascii_ones() {
+        let Some(espeak) = bundled_espeak() else {
+            return;
+        };
+        let resources = LanguageResources {
+            espeak,
+            japanese: japanese::Reader::built_in(),
+        };
+        for (voice, full_width, ascii) in [
+            ("jf_alpha", "１，２３４円です。", "1,234円です。"),
+            ("zf_xiaoxiao", "价格是１，２３４元。", "价格是1,234元。"),
+        ] {
+            let phonemize = Language::of_voice(voice).unwrap().phonemize;
+            assert_eq!(
+                phonemize(full_width, &resources).unwrap(),
+                phonemize(ascii, &resources).unwrap(),
+                "{voice}"
+            );
+        }
+    }
+
+    #[test]
     fn finds_the_language_of_a_voice() {
         let tag = |voice| Language::of_voice(voice).map(|language| language.tag);
         assert_eq!(tag("af_heart"), Some("en-US"));
