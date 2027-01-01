@@ -338,7 +338,10 @@ impl SpeechTextRenderer {
             return;
         };
 
-        if matches!(last, '.' | '!' | '?' | ':' | ';' | '…') {
+        if matches!(
+            last,
+            '.' | '!' | '?' | ':' | ';' | '…' | '。' | '！' | '？' | '：' | '；'
+        ) {
             return;
         }
 
@@ -683,6 +686,14 @@ fn main() {
             ),
             "Tom & Jerry went to the big market; AT&T & others stayed home."
         );
+    }
+
+    #[test]
+    fn adds_no_period_after_full_width_punctuation() {
+        for text in ["散步吧。", "好！", "好吗？", "如下：", "很好；"] {
+            assert_eq!(normalize_text_for_tts(text), text);
+        }
+        assert_eq!(normalize_text_for_tts("散步吧"), "散步吧.");
     }
 
     #[test]

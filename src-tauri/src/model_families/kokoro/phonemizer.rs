@@ -177,10 +177,16 @@ fn flush_run(
 }
 
 /// The punctuation `ch` stands for, if it splits the text. A `.` or `,` between
-/// digits stays inside the number.
+/// digits stays inside the number. Full-width marks become the ASCII ones that
+/// Kokoro knows.
 fn boundary_punctuation(text: &str, idx: usize, ch: char) -> Option<char> {
     match ch {
         '.' | ',' if is_between_digits(text, idx, ch) => None,
+        '。' => Some('.'),
+        '！' => Some('!'),
+        '？' => Some('?'),
+        '：' => Some(':'),
+        '；' => Some(';'),
         _ if PUNCTUATION.contains(ch) => Some(ch),
         _ => None,
     }
@@ -465,6 +471,27 @@ mod tests {
         ESPEAK_SEGMENT_SEPARATOR,
     };
     use crate::model_families::kokoro::vocab::hardcoded_vocab;
+
+    #[test]
+    fn reads_full_width_punctuation_as_its_ascii_form() {
+        let text = |text: &str| TextPart::Text(text.to_string());
+        let punct = |punct: &str| TextPart::Punct(punct.to_string());
+        assert_eq!(
+            split_text_parts("はい。え？わあ！つぎ：あ；"),
+            [
+                text("はい"),
+                punct("."),
+                text("え"),
+                punct("?"),
+                text("わあ"),
+                punct("!"),
+                text("つぎ"),
+                punct(":"),
+                text("あ"),
+                punct(";"),
+            ]
+        );
+    }
 
     #[test]
     fn passes_long_espeak_data_paths_relative_to_their_parent() {
