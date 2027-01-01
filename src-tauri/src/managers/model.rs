@@ -193,7 +193,7 @@ impl ModelManager {
         let (download, cancel_flag) = self.begin_download(model_id)?;
         fs::create_dir_all(&model_dir)?;
 
-        let client = reqwest::Client::new();
+        let client = download_client(DOWNLOAD_TIMEOUT)?;
         // Estimate total bytes from declared sizes; used for progress display.
         let total_size_estimate: u64 = model_info
             .components
@@ -430,6 +430,8 @@ impl ModelManager {
             info!("Downloading missing files for {}", model.id);
             if let Err(e) = self.download_model(&model.id).await {
                 warn!("Couldn't download missing files for {}: {}", model.id, e);
+                // The window didn't start this download, so it can't tell.
+                let _ = self.app_handle.emit("model-download-failed", &model.id);
                 continue;
             }
             remove_superseded_files(&self.model_dir(&model), &model.components);
@@ -716,6 +718,17 @@ fn remove_graph_caches(models_dir: &Path) {
     }
 }
 
+/// How long a download waits to connect, or for more data, before it fails. The
+/// next attempt continues from the data it has.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn download_client(timeout: Duration) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(timeout)
+        .read_timeout(timeout)
+        .build()
+}
+
 /// Lowercase hex SHA-256 of a file.
 fn file_sha256(path: &Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
@@ -772,6 +785,44 @@ mod catalog_tests {
         for voice in &phonon::VOICES {
             assert!(files.contains(&voice.filename()), "{}", voice.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::thread;
+
+    /// Whether a download times out when the server sends `reply`, then nothing
+    /// more for 5 seconds.
+    fn times_out_after(reply: &'static str) -> bool {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        thread::spawn(move || {
+            let (mut connection, _) = server.accept().unwrap();
+            let _ = connection.read(&mut [0; 1024]);
+            connection.write_all(reply.as_bytes()).unwrap();
+            thread::sleep(Duration::from_secs(5));
+        });
+        tauri::async_runtime::block_on(async {
+            let client = download_client(Duration::from_millis(200)).unwrap();
+            let result = match client.get(url).send().await {
+                Ok(response) => response.bytes().await,
+                Err(e) => Err(e),
+            };
+            result.unwrap_err().is_timeout()
+        })
+    }
+
+    #[test]
+    fn a_download_fails_when_the_server_stops_sending() {
+        assert!(times_out_after(""), "no reply");
+        assert!(
+            times_out_after("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n12345"),
+            "half a file"
+        );
     }
 }
 
