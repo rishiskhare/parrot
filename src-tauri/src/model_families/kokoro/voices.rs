@@ -11,10 +11,15 @@ use crate::model_families::{Voice, VoiceGender};
 /// its first voice in alphabetical order.
 const DEFAULT_VOICES: [&str; 2] = ["af_heart", "bm_lewis"];
 
-/// Describes Kokoro's voices, named `<language><gender>_<name>` such as
+/// Voices in the pack that Parrot doesn't offer. Xiaoni speaks many Mandarin
+/// tones wrong, even with the phonemes from misaki, Kokoro's own library.
+const HIDDEN_VOICES: [&str; 1] = ["zf_xiaoni"];
+
+/// Describes the voices Parrot offers, named `<language><gender>_<name>` such as
 /// "af_heart". They are grouped by language, American English first, with each
 /// language's default first in its group.
 pub fn describe_voices(mut ids: Vec<&str>) -> Vec<Voice> {
+    ids.retain(|id| !HIDDEN_VOICES.contains(id));
     ids.sort_unstable_by_key(|id| (id.chars().next(), !DEFAULT_VOICES.contains(id), *id));
     ids.into_iter().map(describe_voice).collect()
 }
@@ -227,6 +232,13 @@ mod tests {
             describe("zm_yunxi"),
             expected("Yunxi", "zh", VoiceGender::Male)
         );
+    }
+
+    #[test]
+    fn leaves_out_only_hidden_voices() {
+        let voices = voice_pack();
+        assert!(voices.iter().all(|voice| voice.id != "zf_xiaoni"));
+        assert_eq!(voices.len(), VOICE_PACK.split_whitespace().count() - 1);
     }
 
     #[test]

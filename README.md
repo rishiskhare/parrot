@@ -73,7 +73,7 @@ Don't bind `pkill -USR1`. WebKitGTK, the web engine inside Parrot, uses that sig
 
 ## Languages and voices
 
-With Kokoro, Parrot speaks English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese, and Mandarin Chinese, with 54 voices. Phonon speaks English with four voices: Harper and Easton (US), and Pippa and Hugh (UK). Parrot picks a voice that matches your system language. To choose a different language or voice, go to **Settings → General**.
+With Kokoro, Parrot speaks English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese, and Mandarin Chinese, with 53 voices. Phonon speaks English with four voices: Harper and Easton (US), and Pippa and Hugh (UK). Parrot picks a voice that matches your system language. To choose a different language or voice, go to **Settings → General**.
 
 <details>
 <summary>All voices</summary>
@@ -88,7 +88,7 @@ With Kokoro, Parrot speaks English (US and UK), Spanish, French, Hindi, Italian,
 | Italian                | Sara                                                                       | Nicola                                                     |
 | Japanese               | Alpha, Gongitsune, Nezumi, Tebukuro                                        | Kumo                                                       |
 | Portuguese (Brazilian) | Dora                                                                       | Alex, Santa                                                |
-| Chinese (Mandarin)     | Xiaobei, Xiaoni, Xiaoxiao, Xiaoyi                                          | Yunjian, Yunxi, Yunxia, Yunyang                            |
+| Chinese (Mandarin)     | Xiaobei, Xiaoxiao, Xiaoyi                                                  | Yunjian, Yunxi, Yunxia, Yunyang                            |
 
 </details>
 
