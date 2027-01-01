@@ -3,8 +3,8 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
+use super::languages::Language;
 use super::model::KokoroError;
-use super::phonemizer::voice_lang;
 use crate::model_families::{Voice, VoiceGender};
 
 /// Defaults of American and British English. Every other language defaults to
@@ -21,31 +21,26 @@ const HIDDEN_VOICES: [&str; 1] = ["zf_xiaoni"];
 pub fn describe_voices(mut ids: Vec<&str>) -> Vec<Voice> {
     ids.retain(|id| !HIDDEN_VOICES.contains(id));
     ids.sort_unstable_by_key(|id| (id.chars().next(), !DEFAULT_VOICES.contains(id), *id));
-    ids.into_iter().map(describe_voice).collect()
+    ids.into_iter().filter_map(describe_voice).collect()
 }
 
-fn describe_voice(id: &str) -> Voice {
+/// `None` for a voice of a language that Parrot can't read.
+fn describe_voice(id: &str) -> Option<Voice> {
+    let language = Language::of_voice(id)?;
     let name = id.split_once('_').map_or(id, |(_, name)| name);
     let mut letters = name.chars();
     let name = letters.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(letters).collect()
     });
-    Voice {
+    Some(Voice {
         id: id.to_string(),
         name,
-        language: match voice_lang(id) {
-            "en-us" => "en-US",
-            "en-gb" => "en-GB",
-            "pt-br" => "pt-BR",
-            "cmn" => "zh",
-            language => language,
-        }
-        .to_string(),
+        language: language.tag.to_string(),
         gender: match id.chars().nth(1) {
             Some('m') => VoiceGender::Male,
             _ => VoiceGender::Female,
         },
-    }
+    })
 }
 
 /// Storage for all loaded voice style vectors.
@@ -191,8 +186,8 @@ fn parse_npy(data: &[u8], name: &str) -> Result<Vec<[f32; 256]>, KokoroError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::managers::model::kokoro_languages;
     use crate::model_families::choose_voice;
+    use crate::model_families::kokoro::supported_languages;
 
     /// Every voice in voices-v1.0.bin.
     const VOICE_PACK: &str = "af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole \
@@ -210,7 +205,7 @@ mod tests {
     #[test]
     fn describes_voices_from_their_names() {
         let describe = |id| {
-            let voice = describe_voice(id);
+            let voice = describe_voice(id).unwrap();
             (voice.name, voice.language, voice.gender)
         };
         let expected =
@@ -266,7 +261,7 @@ mod tests {
         ];
         assert_eq!(
             defaults.map(|(language, _)| language).to_vec(),
-            kokoro_languages()
+            supported_languages()
         );
         // Other tags the system can report.
         let system = [

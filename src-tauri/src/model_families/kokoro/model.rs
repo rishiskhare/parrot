@@ -9,7 +9,8 @@ use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
 use ort::session::Session;
 use ort::value::TensorRef;
 
-use super::phonemizer::{phonemize, voice_lang, EspeakConfig};
+use super::languages::Language;
+use super::phonemizer::EspeakConfig;
 use super::voices::VoiceStore;
 
 /// Maximum number of phoneme tokens per chunk (before padding).
@@ -128,8 +129,13 @@ impl KokoroModel {
         speed: f32,
         espeak: &EspeakConfig,
     ) -> Result<Vec<f32>, KokoroError> {
-        let lang = voice_lang(voice_name);
-        let ids = phonemize(text, lang, &self.vocab, espeak)?;
+        let language = Language::of_voice(voice_name)
+            .ok_or_else(|| KokoroError::VoiceNotFound(voice_name.to_string()))?;
+        // Symbols that aren't in the vocabulary are left out, as misaki does.
+        let ids: Vec<i64> = (language.phonemize)(text, espeak)?
+            .chars()
+            .filter_map(|symbol| self.vocab.get(&symbol).copied())
+            .collect();
 
         if ids.is_empty() {
             log::warn!("No phoneme tokens produced for text: {text:?}");

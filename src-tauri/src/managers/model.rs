@@ -1,3 +1,4 @@
+use crate::model_families::kokoro;
 use crate::settings::{get_settings, write_settings};
 use anyhow::Result;
 use futures_util::StreamExt;
@@ -612,7 +613,7 @@ fn kokoro_model() -> ModelInfo {
         naturalness_score: 0.80,
         speed_score: 0.80,
         is_recommended: true,
-        supported_languages: kokoro_languages(),
+        supported_languages: kokoro::supported_languages(),
         components: vec![
             ModelComponent {
                 url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_uint8.onnx".to_string(),
@@ -697,15 +698,6 @@ fn file_sha256(path: &Path) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
     std::io::copy(&mut File::open(path)?, &mut hasher)?;
     Ok(format!("{:x}", hasher.finalize()))
-}
-
-pub(crate) fn kokoro_languages() -> Vec<String> {
-    [
-        "en", "en-gb", "es", "fr", "hi", "it", "ja", "pt", "zh-Hans", "zh-Hant", "yue",
-    ]
-    .iter()
-    .map(|l| l.to_string())
-    .collect()
 }
 
 #[cfg(test)]

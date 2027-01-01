@@ -72,6 +72,8 @@ ort = "2.0.0-rc.15"
 ndarray = "0.17"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 wsola = "0.3"
+# Adds its Japanese dictionary, about 42 MB, to the app.
+jpreprocess = { version = "0.17.0", default-features = false, features = ["naist-jdic"] }
 thiserror = "2.0.16"
 sentencex = "0.1.35"
 specta = "=2.0.0-rc.22"

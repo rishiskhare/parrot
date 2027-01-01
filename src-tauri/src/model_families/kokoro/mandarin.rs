@@ -5,6 +5,7 @@
 //! to that, because it writes tones 1 and 4 the same way. Its phoneme names keep
 //! every tone, so this module translates those names instead.
 
+use super::cjk_text::{is_latin_letter, map_punctuation, to_half_width};
 use super::mandarin_numbers::spell_out_numbers;
 use super::model::KokoroError;
 use super::phonemizer::{
@@ -101,50 +102,6 @@ fn split_by_language(text: &str) -> Vec<Run<'_>> {
         rest = rest[end..].trim_start();
     }
     runs
-}
-
-/// Basic Latin letters and accented ones, such as the "é" in "café".
-fn is_latin_letter(ch: char) -> bool {
-    ch.is_alphabetic() && ch < '\u{0250}'
-}
-
-/// Replaces full-width letters, digits and number signs, such as "Ａ" and "１",
-/// with their ASCII forms. Other full-width marks are left for `map_punctuation`.
-fn to_half_width(text: &str) -> String {
-    const OFFSET: u32 = 'Ａ' as u32 - 'A' as u32;
-    text.chars()
-        .map(|ch| match ch {
-            '０'..='９' | 'Ａ'..='Ｚ' | 'ａ'..='ｚ' | '％' | '－' | '．' | '＄' => {
-                char::from_u32(ch as u32 - OFFSET).unwrap_or(ch)
-            }
-            _ => ch,
-        })
-        .collect()
-}
-
-/// Replaces Chinese punctuation with the marks Kokoro knows, as misaki's
-/// `ZHG2P.map_punctuation` does.
-fn map_punctuation(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        out.push_str(match ch {
-            '、' | '，' => ", ",
-            '。' => ". ",
-            '！' => "! ",
-            '：' => ": ",
-            '；' => "; ",
-            '？' => "? ",
-            '«' | '《' | '「' | '【' => " “",
-            '»' | '》' | '」' | '】' => "” ",
-            '（' => " (",
-            '）' => ") ",
-            _ => {
-                out.push(ch);
-                continue;
-            }
-        });
-    }
-    out
 }
 
 /// Translates espeak-ng's output for one segment, where `_` separates phonemes
@@ -331,26 +288,8 @@ fn tone(pitch: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model_families::kokoro::phonemizer::espeak_available;
+    use crate::model_families::kokoro::phonemizer::bundled_espeak;
     use crate::model_families::kokoro::vocab::hardcoded_vocab;
-    use std::path::Path;
-
-    /// The bundled espeak-ng data, which defines the phoneme names.
-    fn bundled_espeak() -> Option<EspeakConfig> {
-        if !espeak_available() {
-            return None;
-        }
-        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/espeak-ng-data");
-        Some(EspeakConfig {
-            bin_path: None,
-            data_path: Some(data),
-        })
-    }
-
-    #[test]
-    fn reads_full_width_text_like_ascii() {
-        assert_eq!(to_half_width("１２．５％，ＡＢｃ－＄。"), "12.5%，ABc-$。");
-    }
 
     #[test]
     fn separates_english_words_from_mandarin() {
