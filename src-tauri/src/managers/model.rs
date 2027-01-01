@@ -193,204 +193,52 @@ impl ModelManager {
         let (download, cancel_flag) = self.begin_download(model_id)?;
         fs::create_dir_all(&model_dir)?;
 
-        let client = download_client(DOWNLOAD_TIMEOUT)?;
         // Estimate total bytes from declared sizes; used for progress display.
         let total_size_estimate: u64 = model_info
             .components
             .iter()
             .map(|c| c.size_mb * 1024 * 1024)
             .sum();
-        // Accumulates bytes from already-completed components.
-        let mut prior_bytes: u64 = 0;
-
-        for component in &model_info.components {
-            let final_path = model_dir.join(&component.filename);
-            let partial_path = model_dir.join(format!("{}.partial", component.filename));
-
-            // Skip components that are already fully downloaded.
-            if final_path.exists() {
-                prior_bytes += final_path
-                    .metadata()
-                    .map(|m| m.len())
-                    .unwrap_or(component.size_mb * 1024 * 1024);
-                continue;
-            }
-
-            // Resume from partial file if one exists.
-            let mut component_resume: u64 = if partial_path.exists() {
-                let size = partial_path.metadata()?.len();
-                info!(
-                    "Resuming component {} from byte {}",
-                    component.filename, size
-                );
-                size
+        let emit_progress = |downloaded: u64, total: u64| {
+            let percentage = if total > 0 {
+                (downloaded as f64 / total as f64) * 100.0
             } else {
-                info!(
-                    "Downloading component {} from {}",
-                    component.filename, component.url
-                );
-                0
+                0.0
             };
-
-            let mut request = client.get(&component.url);
-            if component_resume > 0 {
-                request = request.header("Range", format!("bytes={}-", component_resume));
-            }
-            let mut response = request.send().await?;
-
-            // If server ignored our Range request and returned 200, restart fresh.
-            if component_resume > 0 && response.status() == reqwest::StatusCode::OK {
-                warn!(
-                    "Server doesn't support range requests for {}, restarting",
-                    component.filename
-                );
-                drop(response);
-                let _ = fs::remove_file(&partial_path);
-                component_resume = 0;
-                response = client.get(&component.url).send().await?;
-            }
-
-            if !response.status().is_success()
-                && response.status() != reqwest::StatusCode::PARTIAL_CONTENT
-            {
-                return Err(anyhow::anyhow!(
-                    "Failed to download {}: HTTP {}",
-                    component.filename,
-                    response.status()
-                ));
-            }
-
-            // Expected total bytes for this component (partial content + already downloaded).
-            let component_total: u64 = component_resume
-                + response
-                    .content_length()
-                    .unwrap_or(component.size_mb * 1024 * 1024);
-            let mut component_downloaded: u64 = component_resume;
-            let mut stream = response.bytes_stream();
-
-            let mut file = if component_resume > 0 {
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&partial_path)?
-            } else {
-                std::fs::File::create(&partial_path)?
-            };
-
-            // Emit initial progress for this component
             let _ = self.app_handle.emit(
                 "model-download-progress",
                 &DownloadProgress {
                     model_id: model_id.to_string(),
-                    downloaded: prior_bytes + component_downloaded,
-                    total: total_size_estimate,
-                    percentage: if total_size_estimate > 0 {
-                        ((prior_bytes + component_downloaded) as f64 / total_size_estimate as f64)
-                            * 100.0
-                    } else {
-                        0.0
-                    },
+                    downloaded,
+                    total,
+                    percentage,
                 },
             );
+        };
 
-            let mut last_emit = Instant::now();
-            let throttle_duration = Duration::from_millis(100);
-
-            while let Some(chunk) = stream.next().await {
-                if cancel_flag.load(Ordering::Relaxed) {
-                    drop(file);
-                    info!("Download cancelled for: {}", model_id);
-                    return Ok(());
-                }
-
-                let chunk = chunk?;
-                file.write_all(&chunk)?;
-                component_downloaded += chunk.len() as u64;
-
-                if last_emit.elapsed() >= throttle_duration {
-                    let global_downloaded = prior_bytes + component_downloaded;
-                    let _ = self.app_handle.emit(
-                        "model-download-progress",
-                        &DownloadProgress {
-                            model_id: model_id.to_string(),
-                            downloaded: global_downloaded,
-                            total: total_size_estimate,
-                            percentage: if total_size_estimate > 0 {
-                                (global_downloaded as f64 / total_size_estimate as f64) * 100.0
-                            } else {
-                                0.0
-                            },
-                        },
-                    );
-                    last_emit = Instant::now();
-                }
-            }
-
-            file.flush()?;
-            drop(file);
-
-            // Verify the file is complete.
-            if component_total > 0 {
-                let actual = partial_path.metadata()?.len();
-                if actual != component_total {
-                    let _ = fs::remove_file(&partial_path);
-                    return Err(anyhow::anyhow!(
-                        "Download of {} incomplete: expected {} bytes, got {}",
-                        component.filename,
-                        component_total,
-                        actual
-                    ));
-                }
-            }
-
-            if let Some(expected) = &component.sha256 {
-                let path = partial_path.clone();
-                let actual =
-                    tauri::async_runtime::spawn_blocking(move || file_sha256(&path)).await??;
-                if !actual.eq_ignore_ascii_case(expected) {
-                    let _ = fs::remove_file(&partial_path);
-                    return Err(anyhow::anyhow!(
-                        "Checksum mismatch for {}: expected sha256 {}, got {}",
-                        component.filename,
-                        expected,
-                        actual
-                    ));
-                }
-                info!("Verified {} (sha256 {})", component.filename, actual);
-            }
-
-            // Atomically promote the partial file to its final name.
-            fs::rename(&partial_path, &final_path)?;
-            prior_bytes += component_downloaded;
-            info!("Downloaded component: {}", component.filename);
-        }
-
-        // Emit 100% progress
-        let _ = self.app_handle.emit(
-            "model-download-progress",
-            &DownloadProgress {
-                model_id: model_id.to_string(),
-                downloaded: prior_bytes,
-                total: prior_bytes,
-                percentage: 100.0,
-            },
-        );
+        let downloaded =
+            download_components(&model_dir, &model_info.components, &cancel_flag, |bytes| {
+                emit_progress(bytes, total_size_estimate)
+            })
+            .await?;
+        let Some(downloaded) = downloaded else {
+            info!("Download cancelled for: {}", model_id);
+            return Ok(());
+        };
+        emit_progress(downloaded, downloaded);
 
         // Mark as complete
         {
             let mut models = self.available_models.lock().unwrap();
             if let Some(model) = models.iter_mut().find(|model| model.id == model_id) {
-                model.is_downloaded = true;
+                model.is_downloaded = is_installed(&model_dir, &model.components);
                 model.partial_size = 0;
             }
         }
         drop(download);
 
         let _ = self.app_handle.emit("model-download-complete", model_id);
-        info!(
-            "Successfully downloaded all components for model: {}",
-            model_id
-        );
+        info!("Finished downloading model: {}", model_id);
         Ok(())
     }
 
@@ -729,6 +577,168 @@ fn download_client(timeout: Duration) -> reqwest::Result<reqwest::Client> {
         .build()
 }
 
+/// Downloads the components that `model_dir` lacks, and returns the size of them
+/// all, or `None` if the download was cancelled. `on_progress` gets the bytes
+/// present so far.
+async fn download_components(
+    model_dir: &Path,
+    components: &[ModelComponent],
+    cancel_flag: &AtomicBool,
+    on_progress: impl Fn(u64),
+) -> Result<Option<u64>> {
+    let client = download_client(DOWNLOAD_TIMEOUT)?;
+    let mut total = 0;
+    for component in components {
+        let download = download_component(&client, model_dir, component, cancel_flag, |bytes| {
+            on_progress(total + bytes)
+        });
+        match download.await {
+            Ok(Some(bytes)) => total += bytes,
+            Ok(None) => return Ok(None),
+            // A download can stall, be cancelled, and then time out.
+            Err(_) if cancel_flag.load(Ordering::Relaxed) => return Ok(None),
+            // The next start tries again.
+            Err(e) if component.optional => {
+                warn!("Continuing without {}: {}", component.filename, e);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Some(total))
+}
+
+/// Downloads one component unless it's already on disk, and returns its size, or
+/// `None` if the download was cancelled.
+async fn download_component(
+    client: &reqwest::Client,
+    model_dir: &Path,
+    component: &ModelComponent,
+    cancel_flag: &AtomicBool,
+    on_progress: impl Fn(u64),
+) -> Result<Option<u64>> {
+    let final_path = model_dir.join(&component.filename);
+    let partial_path = model_dir.join(format!("{}.partial", component.filename));
+
+    if let Ok(metadata) = final_path.metadata() {
+        return Ok(Some(metadata.len()));
+    }
+
+    // Resume from partial file if one exists.
+    let mut resume_from: u64 = if partial_path.exists() {
+        let size = partial_path.metadata()?.len();
+        info!(
+            "Resuming component {} from byte {}",
+            component.filename, size
+        );
+        size
+    } else {
+        info!(
+            "Downloading component {} from {}",
+            component.filename, component.url
+        );
+        0
+    };
+
+    let mut request = client.get(&component.url);
+    if resume_from > 0 {
+        request = request.header("Range", format!("bytes={}-", resume_from));
+    }
+    let mut response = request.send().await?;
+
+    // If server ignored our Range request and returned 200, restart fresh.
+    if resume_from > 0 && response.status() == reqwest::StatusCode::OK {
+        warn!(
+            "Server doesn't support range requests for {}, restarting",
+            component.filename
+        );
+        drop(response);
+        let _ = fs::remove_file(&partial_path);
+        resume_from = 0;
+        response = client.get(&component.url).send().await?;
+    }
+
+    if !response.status().is_success() {
+        anyhow::bail!(
+            "Failed to download {}: HTTP {}",
+            component.filename,
+            response.status()
+        );
+    }
+
+    // Expected size of the whole file (partial content + already downloaded).
+    let expected_size: u64 = resume_from
+        + response
+            .content_length()
+            .unwrap_or(component.size_mb * 1024 * 1024);
+    let mut downloaded: u64 = resume_from;
+    let mut stream = response.bytes_stream();
+
+    let mut file = if resume_from > 0 {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&partial_path)?
+    } else {
+        std::fs::File::create(&partial_path)?
+    };
+
+    on_progress(downloaded);
+    let mut last_progress = Instant::now();
+    let throttle_duration = Duration::from_millis(100);
+
+    while let Some(chunk) = stream.next().await {
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+
+        let chunk = chunk?;
+        file.write_all(&chunk)?;
+        downloaded += chunk.len() as u64;
+
+        if last_progress.elapsed() >= throttle_duration {
+            on_progress(downloaded);
+            last_progress = Instant::now();
+        }
+    }
+
+    file.flush()?;
+    drop(file);
+
+    // Verify the file is complete.
+    if expected_size > 0 {
+        let actual = partial_path.metadata()?.len();
+        if actual != expected_size {
+            let _ = fs::remove_file(&partial_path);
+            anyhow::bail!(
+                "Download of {} incomplete: expected {} bytes, got {}",
+                component.filename,
+                expected_size,
+                actual
+            );
+        }
+    }
+
+    if let Some(expected) = &component.sha256 {
+        let path = partial_path.clone();
+        let actual = tauri::async_runtime::spawn_blocking(move || file_sha256(&path)).await??;
+        if !actual.eq_ignore_ascii_case(expected) {
+            let _ = fs::remove_file(&partial_path);
+            anyhow::bail!(
+                "Checksum mismatch for {}: expected sha256 {}, got {}",
+                component.filename,
+                expected,
+                actual
+            );
+        }
+        info!("Verified {} (sha256 {})", component.filename, actual);
+    }
+
+    // Atomically promote the partial file to its final name.
+    fs::rename(&partial_path, &final_path)?;
+    info!("Downloaded component: {}", component.filename);
+    Ok(Some(downloaded))
+}
+
 /// Lowercase hex SHA-256 of a file.
 fn file_sha256(path: &Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
@@ -823,6 +833,54 @@ mod download_tests {
             times_out_after("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n12345"),
             "half a file"
         );
+    }
+
+    /// Downloads a required and an optional file from a server that refuses
+    /// `refused`. Returns the size it reports, and whether the model is installed.
+    fn install_without(refused: &'static str) -> (Option<u64>, bool) {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        thread::spawn(move || {
+            for connection in server.incoming() {
+                let mut connection = connection.unwrap();
+                let mut request = [0; 1024];
+                let length = connection.read(&mut request).unwrap();
+                let request = String::from_utf8_lossy(&request[..length]);
+                let reply = if request.starts_with(&format!("GET /{refused} ")) {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n12345"
+                };
+                connection.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        let component = |filename: &str, optional| ModelComponent {
+            url: format!("http://{address}/{filename}"),
+            filename: filename.to_string(),
+            size_mb: 0,
+            sha256: None,
+            replaces: Vec::new(),
+            optional,
+        };
+        let components = [component("optional", true), component("required", false)];
+        let dir = std::env::temp_dir().join(format!("parrot-no-{refused}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cancel = AtomicBool::new(false);
+        let size =
+            tauri::async_runtime::block_on(download_components(&dir, &components, &cancel, |_| {}));
+        let installed = is_installed(&dir, &components);
+        fs::remove_dir_all(&dir).unwrap();
+        (size.ok().flatten(), installed)
+    }
+
+    #[test]
+    fn a_model_installs_without_an_optional_file() {
+        assert_eq!(install_without("optional"), (Some(5), true));
+    }
+
+    #[test]
+    fn a_model_does_not_install_without_a_required_file() {
+        assert_eq!(install_without("required"), (None, false));
     }
 }
 
