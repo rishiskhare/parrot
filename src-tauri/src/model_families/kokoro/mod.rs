@@ -1,20 +1,24 @@
-//! Kokoro-82M: an ONNX model phonemized with espeak-ng, with voices for
-//! English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian
-//! Portuguese and Mandarin. Mandarin has its own phoneme mapping
-//! (`mandarin.rs`). The model's files are listed in the model catalog
-//! (`managers/model.rs`).
+//! Kokoro-82M: an ONNX model that speaks phonemes. `languages.rs` lists its
+//! languages and how each one's text becomes phonemes: most use espeak-ng
+//! (`phonemizer.rs`), while Japanese and Mandarin have their own modules. The
+//! model's files are listed in the model catalog (`managers/model.rs`).
 
+mod cjk_text;
 mod engine;
+mod japanese;
+mod languages;
 mod mandarin;
 mod mandarin_numbers;
 mod model;
-pub mod phonemizer;
+mod phonemizer;
 mod vocab;
 mod voices;
 
 use super::{LoadContext, ModelFamily, SpeechEngine};
 use crate::managers::model::EngineType;
 use engine::KokoroEngine;
+pub use japanese::DICTIONARY as JAPANESE_DICTIONARY;
+pub use languages::supported_languages;
 use phonemizer::EspeakConfig;
 
 pub struct Kokoro;

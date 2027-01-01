@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use super::japanese;
+use super::languages::LanguageResources;
 use super::model::{KokoroError, KokoroModel, SAMPLE_RATE};
 use super::phonemizer::EspeakConfig;
 use super::voices::describe_voices;
@@ -9,14 +11,17 @@ use crate::model_families::{SpeechEngine, SynthesisResult, Voice};
 /// A loaded Kokoro model, ready to synthesize.
 pub struct KokoroEngine {
     model: KokoroModel,
-    espeak: EspeakConfig,
+    resources: LanguageResources,
 }
 
 impl KokoroEngine {
     pub fn load(model_dir: &Path, espeak: EspeakConfig) -> Result<Self, KokoroError> {
         Ok(Self {
             model: KokoroModel::load(model_dir)?,
-            espeak,
+            resources: LanguageResources {
+                espeak,
+                japanese: japanese::Reader::new(model_dir),
+            },
         })
     }
 }
@@ -36,7 +41,7 @@ impl SpeechEngine for KokoroEngine {
         // Kokoro's own speed control distorts phoneme timing.
         let samples = self
             .model
-            .synthesize_text(text, voice, 1.0, &self.espeak)
+            .synthesize_text(text, voice, 1.0, &self.resources)
             .map_err(|e| e.to_string())?;
         Ok(SynthesisResult {
             samples: time_stretch(samples, SAMPLE_RATE, speed)?,

@@ -242,7 +242,7 @@ export const useModelStore = create<ModelsStore>()(
         );
       });
 
-      listen<string>("model-download-complete", (event) => {
+      const endDownload = (event: { payload: string }) => {
         const modelId = event.payload;
         set(
           produce((state) => {
@@ -252,7 +252,11 @@ export const useModelStore = create<ModelsStore>()(
           }),
         );
         get().loadModels();
-      });
+      };
+      listen<string>("model-download-complete", endDownload);
+      // Only for downloads that Parrot starts itself. It tries again at the
+      // next start, so this shows no error.
+      listen<string>("model-download-failed", endDownload);
 
       listen<string>("model-download-cancelled", (event) => {
         const modelId = event.payload;

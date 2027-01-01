@@ -1,11 +1,9 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::mandarin;
 use super::model::KokoroError;
 
 /// Configuration for locating the espeak-ng binary and its data directory.
@@ -20,56 +18,23 @@ pub struct EspeakConfig {
     pub data_path: Option<PathBuf>,
 }
 
-/// Map a voice name prefix to an espeak-ng language code.
-///
-/// Voice names follow the pattern `{prefix}_{name}` where the two-character
-/// prefix encodes the language.
-pub fn voice_lang(voice: &str) -> &'static str {
-    let prefix = &voice[..voice.len().min(2)];
-    match prefix {
-        "af" | "am" => "en-us",
-        "bf" | "bm" => "en-gb",
-        "ef" | "em" => "es",
-        "ff" => "fr",
-        "hf" | "hm" => "hi",
-        "if" | "im" => "it",
-        "jf" | "jm" => "ja",
-        "pf" | "pm" => "pt-br",
-        "zf" | "zm" => "cmn",
-        _ => "en-us",
-    }
-}
-
-/// Convert text to Kokoro phoneme token IDs via espeak-ng.
-///
-/// # Arguments
-/// - `text`: The input text to phonemize
-/// - `lang`: espeak-ng language code (e.g. `"en-us"`, `"fr"`, `"ja"`, `"cmn"`)
-/// - `vocab`: Mapping from IPA characters to token IDs
-///
-/// # Returns
-/// A `Vec<i64>` of token IDs. Characters not in the vocab are silently dropped,
-/// matching the behavior of the Python reference implementation.
-pub fn phonemize(
-    text: &str,
-    lang: &str,
-    vocab: &HashMap<char, i64>,
-    espeak: &EspeakConfig,
-) -> Result<Vec<i64>, KokoroError> {
-    let phonemes = match lang {
-        "cmn" => mandarin::phoneme_string(text, espeak)?,
-        _ => phoneme_string(text, lang, espeak)?,
-    };
-    Ok(phonemes
-        .chars()
-        .filter_map(|ch| vocab.get(&ch).copied())
-        .collect())
-}
-
 /// Converts text to Kokoro phonemes the way misaki's `espeak.py` does: espeak-ng
 /// with tied multi-letter phonemes, punctuation kept as written, and espeak's
-/// symbols mapped to the ones Kokoro was trained on.
-fn phoneme_string(text: &str, lang: &str, espeak: &EspeakConfig) -> Result<String, KokoroError> {
+/// symbols mapped to the ones Kokoro was trained on. `lang` is espeak-ng's code.
+pub(super) fn phoneme_string(
+    text: &str,
+    lang: &str,
+    espeak: &EspeakConfig,
+) -> Result<String, KokoroError> {
+    phonemize_around_punctuation(text, |segments| phonemize_words(segments, lang, espeak))
+}
+
+/// Keeps the punctuation in `text` as written, and replaces each segment between
+/// it with the phonemes `phonemize` returns for that segment.
+pub(super) fn phonemize_around_punctuation(
+    text: &str,
+    phonemize: impl FnOnce(&[&str]) -> Result<Vec<String>, KokoroError>,
+) -> Result<String, KokoroError> {
     let parts = split_text_parts(text);
     let segments: Vec<&str> = parts
         .iter()
@@ -78,7 +43,7 @@ fn phoneme_string(text: &str, lang: &str, espeak: &EspeakConfig) -> Result<Strin
             TextPart::Punct(_) => None,
         })
         .collect();
-    let segment_phonemes = phonemize_words(&segments, lang, espeak)?;
+    let segment_phonemes = phonemize(&segments)?;
 
     let mut phonemes = String::new();
     let mut segment_phonemes = segment_phonemes.iter();
@@ -177,10 +142,16 @@ fn flush_run(
 }
 
 /// The punctuation `ch` stands for, if it splits the text. A `.` or `,` between
-/// digits stays inside the number.
+/// digits stays inside the number. Full-width marks become the ASCII ones that
+/// Kokoro knows.
 fn boundary_punctuation(text: &str, idx: usize, ch: char) -> Option<char> {
     match ch {
         '.' | ',' if is_between_digits(text, idx, ch) => None,
+        '。' => Some('.'),
+        '！' => Some('!'),
+        '？' => Some('?'),
+        '：' => Some(':'),
+        '；' => Some(';'),
         _ if PUNCTUATION.contains(ch) => Some(ch),
         _ => None,
     }
@@ -456,15 +427,43 @@ pub(super) fn espeak_available() -> bool {
     available
 }
 
+/// espeak-ng with the data the app ships, for tests whose result depends on it.
+#[cfg(test)]
+pub(super) fn bundled_espeak() -> Option<EspeakConfig> {
+    espeak_available().then(|| EspeakConfig {
+        bin_path: None,
+        data_path: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/espeak-ng-data")),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         canonicalize_espeak_stdin_payload, clean_espeak_output, espeak_available,
-        espeak_data_path_arg, map_espeak_to_kokoro, phoneme_string, phonemize, phonemize_words,
-        run_espeak, split_text_parts, EspeakConfig, EspeakOutput, TextPart,
-        ESPEAK_SEGMENT_SEPARATOR,
+        espeak_data_path_arg, map_espeak_to_kokoro, phoneme_string, phonemize_words, run_espeak,
+        split_text_parts, EspeakConfig, EspeakOutput, TextPart, ESPEAK_SEGMENT_SEPARATOR,
     };
-    use crate::model_families::kokoro::vocab::hardcoded_vocab;
+
+    #[test]
+    fn reads_full_width_punctuation_as_its_ascii_form() {
+        let text = |text: &str| TextPart::Text(text.to_string());
+        let punct = |punct: &str| TextPart::Punct(punct.to_string());
+        assert_eq!(
+            split_text_parts("はい。え？わあ！つぎ：あ；"),
+            [
+                text("はい"),
+                punct("."),
+                text("え"),
+                punct("?"),
+                text("わあ"),
+                punct("!"),
+                text("つぎ"),
+                punct(":"),
+                text("あ"),
+                punct(";"),
+            ]
+        );
+    }
 
     #[test]
     fn passes_long_espeak_data_paths_relative_to_their_parent() {
@@ -640,17 +639,9 @@ mod tests {
             return;
         }
 
-        let vocab = hardcoded_vocab();
-        let cfg = EspeakConfig::default();
-        let ids = phonemize("America", "en-us", &vocab, &cfg).expect("phonemize should succeed");
-        let schwa_id = *vocab
-            .get(&'ə')
-            .expect("hardcoded vocab should include schwa");
-        assert_eq!(
-            ids.last(),
-            Some(&schwa_id),
-            "terminal schwa should be preserved for 'America'"
-        );
+        let phonemes = phoneme_string("America", "en-us", &EspeakConfig::default())
+            .expect("phonemize should succeed");
+        assert!(phonemes.ends_with('ə'), "{phonemes}");
     }
 
     const MULTI_SEGMENT_SEGMENTS: [&str; 5] = [

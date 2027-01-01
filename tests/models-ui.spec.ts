@@ -1,5 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { defaultSettings, mockTauri, invokeCalls } from "./tauri-mock";
+import {
+  defaultSettings,
+  emitEvent,
+  invokeCalls,
+  mockTauri,
+  setResponse,
+} from "./tauri-mock";
 
 const model = (overrides: Record<string, unknown>) => ({
   description: "",
@@ -76,6 +82,29 @@ test.describe("Models page", () => {
 
     await expect(page.getByText("Download failed")).toBeVisible();
     await expect(page.getByText(/Downloading/)).toHaveCount(0);
+  });
+
+  test("a failed download at startup stops showing progress", async ({
+    page,
+  }) => {
+    await mockTauri(page, {
+      get_available_models: [{ ...models[0], is_downloading: true }],
+      get_current_model: "kokoro",
+    });
+    await openModels(page);
+    await emitEvent(page, "model-download-progress", {
+      model_id: "kokoro",
+      downloaded: 95,
+      total: 100,
+      percentage: 95,
+    });
+    await expect(page.getByText(/Downloading/).first()).toBeVisible();
+
+    await setResponse(page, "get_available_models", models);
+    await emitEvent(page, "model-download-failed", "kokoro");
+    await expect(page.getByText(/Downloading/)).toHaveCount(0);
+    // The installed model stays in use.
+    await expect(page.getByText("Active", { exact: true })).toBeVisible();
   });
 });
 

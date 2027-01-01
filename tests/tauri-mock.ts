@@ -65,6 +65,7 @@ export async function mockTauri(
       const mockWindow = window as unknown as MockWindow;
       mockWindow.__invokeCalls = calls;
       mockWindow.__responses = responses;
+      mockWindow.__callbacks = callbacks;
       mockWindow.__TAURI_OS_PLUGIN_INTERNALS__ = {
         platform: "linux",
         os_type: "linux",
@@ -130,6 +131,27 @@ export async function setResponse(page: Page, cmd: string, response: unknown) {
       responses[cmd] = response;
     },
     [cmd, response] as const,
+  );
+}
+
+/** Sends an event to the page's listeners, as the backend does. */
+export async function emitEvent(page: Page, event: string, payload: unknown) {
+  await page.evaluate(
+    ([event, payload]) => {
+      const mockWindow = window as unknown as MockWindow;
+      const callbacks = mockWindow.__callbacks as Map<
+        number,
+        (message: unknown) => void
+      >;
+      for (const { cmd, args } of mockWindow.__invokeCalls as InvokeCall[]) {
+        if (cmd !== "plugin:event|listen") continue;
+        const listener = args as { event: string; handler: number };
+        if (listener.event === event) {
+          callbacks.get(listener.handler)?.({ event, id: 0, payload });
+        }
+      }
+    },
+    [event, payload] as const,
   );
 }
 

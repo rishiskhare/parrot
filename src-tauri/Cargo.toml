@@ -72,6 +72,11 @@ ort = "2.0.0-rc.15"
 ndarray = "0.17"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 wsola = "0.3"
+# Must match the Japanese dictionary in model_families/kokoro/japanese.rs.
+jpreprocess = { version = "=0.17.0", default-features = false, features = ["tokenizer"] }
+lindera-dictionary = { version = "~7.0.0", default-features = false }
+flate2 = "1"
+tar = "0.4"
 thiserror = "2.0.16"
 sentencex = "0.1.35"
 specta = "=2.0.0-rc.22"
@@ -112,6 +117,10 @@ gtk = "0.18"
 # Lets a local program control the app, so agents can test it. Never release
 # with it. See scripts/verify-app.
 webdriver = ["dep:tauri-plugin-wdio-webdriver"]
+
+[dev-dependencies]
+# Builds the Japanese dictionary into the tests. The app downloads it.
+jpreprocess = { version = "=0.17.0", default-features = false, features = ["naist-jdic"] }
 
 [profile.release]
 lto = true
