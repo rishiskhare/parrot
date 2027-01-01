@@ -14,7 +14,13 @@ pub struct Language {
     /// The language settings it's the best match for.
     settings: &'static [&'static str],
     /// Converts text to the phonemes Kokoro learned this language with.
-    pub phonemize: fn(&str, &EspeakConfig) -> Result<String, KokoroError>,
+    pub phonemize: fn(&str, &LanguageResources) -> Result<String, KokoroError>,
+}
+
+/// What the languages need to read text, kept while the model is loaded.
+pub struct LanguageResources {
+    pub espeak: EspeakConfig,
+    pub japanese: japanese::Reader,
 }
 
 const LANGUAGES: &[Language] = &[
@@ -22,55 +28,55 @@ const LANGUAGES: &[Language] = &[
         voice_prefix: 'a',
         tag: "en-US",
         settings: &["en"],
-        phonemize: |text, espeak| phonemizer::phoneme_string(text, "en-us", espeak),
+        phonemize: |text, with| phonemizer::phoneme_string(text, "en-us", &with.espeak),
     },
     Language {
         voice_prefix: 'b',
         tag: "en-GB",
         settings: &["en-gb"],
-        phonemize: |text, espeak| phonemizer::phoneme_string(text, "en-gb", espeak),
+        phonemize: |text, with| phonemizer::phoneme_string(text, "en-gb", &with.espeak),
     },
     Language {
         voice_prefix: 'e',
         tag: "es",
         settings: &["es"],
-        phonemize: |text, espeak| phonemizer::phoneme_string(text, "es", espeak),
+        phonemize: |text, with| phonemizer::phoneme_string(text, "es", &with.espeak),
     },
     Language {
         voice_prefix: 'f',
         tag: "fr",
         settings: &["fr"],
-        phonemize: |text, espeak| phonemizer::phoneme_string(text, "fr", espeak),
+        phonemize: |text, with| phonemizer::phoneme_string(text, "fr", &with.espeak),
     },
     Language {
         voice_prefix: 'h',
         tag: "hi",
         settings: &["hi"],
-        phonemize: |text, espeak| phonemizer::phoneme_string(text, "hi", espeak),
+        phonemize: |text, with| phonemizer::phoneme_string(text, "hi", &with.espeak),
     },
     Language {
         voice_prefix: 'i',
         tag: "it",
         settings: &["it"],
-        phonemize: |text, espeak| phonemizer::phoneme_string(text, "it", espeak),
+        phonemize: |text, with| phonemizer::phoneme_string(text, "it", &with.espeak),
     },
     Language {
         voice_prefix: 'j',
         tag: "ja",
         settings: &["ja"],
-        phonemize: japanese::phoneme_string,
+        phonemize: |text, with| japanese::phoneme_string(text, &with.japanese, &with.espeak),
     },
     Language {
         voice_prefix: 'p',
         tag: "pt-BR",
         settings: &["pt"],
-        phonemize: |text, espeak| phonemizer::phoneme_string(text, "pt-br", espeak),
+        phonemize: |text, with| phonemizer::phoneme_string(text, "pt-br", &with.espeak),
     },
     Language {
         voice_prefix: 'z',
         tag: "zh",
         settings: &["zh-Hans", "zh-Hant", "yue"],
-        phonemize: mandarin::phoneme_string,
+        phonemize: |text, with| mandarin::phoneme_string(text, &with.espeak),
     },
 ];
 
@@ -128,9 +134,13 @@ mod tests {
         let Some(espeak) = bundled_espeak() else {
             return;
         };
+        let resources = LanguageResources {
+            espeak,
+            japanese: japanese::Reader::built_in(),
+        };
         let vocab = hardcoded_vocab();
         for (language, (tag, text, expected)) in LANGUAGES.iter().zip(SAMPLES) {
-            let phonemes = (language.phonemize)(text, &espeak).unwrap();
+            let phonemes = (language.phonemize)(text, &resources).unwrap();
             assert_eq!(phonemes, *expected, "{tag}");
             for symbol in phonemes.chars() {
                 assert!(vocab.contains_key(&symbol), "{tag}: {symbol:?}");

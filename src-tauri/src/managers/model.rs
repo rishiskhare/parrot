@@ -35,6 +35,10 @@ pub struct ModelComponent {
     /// Older files this one supersedes. The model stays usable while they're
     /// present, and they're deleted once this file is downloaded.
     pub replaces: Vec<String>,
+    /// The model works without this file, except for the feature that needs it.
+    /// An installed model that lacks it gets it the next time Parrot starts.
+    #[serde(skip)]
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -135,13 +139,8 @@ impl ModelManager {
 
         for model in models.iter_mut() {
             model.is_downloading = downloading.contains(&model.id);
-            // Ready when every component, or an older file it replaces, is on disk.
             let model_dir = self.models_dir.join(&model.filename);
-            model.is_downloaded = !model.components.is_empty()
-                && model
-                    .components
-                    .iter()
-                    .all(|c| component_present(&model_dir, c));
+            model.is_downloaded = is_installed(&model_dir, &model.components);
             // Combined size of any in-progress component downloads.
             model.partial_size = model
                 .components
@@ -417,26 +416,20 @@ impl ModelManager {
         Ok((slot, cancel_flag))
     }
 
-    /// Downloads newer files for installed models that only have the older
-    /// files they replace, then deletes the older files. Models keep working
-    /// on the older files until then.
-    pub async fn download_replacements(&self) {
+    /// Downloads the files that installed models lack: newer versions of files
+    /// they have, and optional files. Then deletes the older versions. Models
+    /// keep working with the files they have until then.
+    pub async fn download_missing_files(&self) {
         let pending: Vec<ModelInfo> = self
             .get_available_models()
             .into_iter()
-            .filter(|model| {
-                let dir = self.model_dir(model);
-                model.components.iter().any(|c| {
-                    !dir.join(&c.filename).exists()
-                        && c.replaces.iter().any(|old| dir.join(old).exists())
-                })
-            })
+            .filter(|model| lacks_files(&self.model_dir(model), &model.components))
             .collect();
 
         for model in pending {
-            info!("Downloading a newer version of {}", model.id);
+            info!("Downloading missing files for {}", model.id);
             if let Err(e) = self.download_model(&model.id).await {
-                warn!("Couldn't download a newer version of {}: {}", model.id, e);
+                warn!("Couldn't download missing files for {}: {}", model.id, e);
                 continue;
             }
             remove_superseded_files(&self.model_dir(&model), &model.components);
@@ -544,6 +537,7 @@ fn phonon_model() -> ModelInfo {
         size_mb,
         sha256: Some(sha256.to_string()),
         replaces: Vec::new(),
+        optional: false,
     };
     let mut components = vec![
         model_file(
@@ -568,6 +562,7 @@ fn phonon_model() -> ModelInfo {
         size_mb: 1,
         sha256: Some(voice.sha256.to_string()),
         replaces: Vec::new(),
+        optional: false,
     }));
 
     ModelInfo {
@@ -597,15 +592,15 @@ fn choose_model<'a>(models: &'a [ModelInfo], selected: &str) -> Option<&'a Model
         .or_else(|| downloaded.next())
 }
 
-/// Kokoro-82M v1.0: onnx-community's 8-bit weight export, and the voice
-/// pack from thewh1teagle/kokoro-onnx.
+/// Kokoro-82M v1.0: onnx-community's 8-bit weight export, the voice pack from
+/// thewh1teagle/kokoro-onnx, and jpreprocess's Japanese dictionary.
 fn kokoro_model() -> ModelInfo {
     ModelInfo {
         id: "kokoro".to_string(),
         name: "Kokoro-82M".to_string(),
         description: "Fast and supports 8 languages".to_string(),
         filename: "kokoro".to_string(),
-        size_mb: 197,
+        size_mb: 213,
         is_downloaded: false,
         is_downloading: false,
         partial_size: 0,
@@ -623,6 +618,7 @@ fn kokoro_model() -> ModelInfo {
                     "6607a397d77b8514065420b7c1e7320117f7aabfdb45ce15f0050c5b0fe75aea".to_string(),
                 ),
                 replaces: vec!["kokoro-quant-convinteger.onnx".to_string()],
+                optional: false,
             },
             ModelComponent {
                 url: "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin".to_string(),
@@ -632,9 +628,37 @@ fn kokoro_model() -> ModelInfo {
                     "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d".to_string(),
                 ),
                 replaces: Vec::new(),
+                optional: false,
+            },
+            ModelComponent {
+                url: "https://github.com/jpreprocess/jpreprocess/releases/download/v0.17.0/naist-jdic-jpreprocess.tar.gz".to_string(),
+                filename: kokoro::JAPANESE_DICTIONARY.to_string(),
+                size_mb: 16,
+                sha256: Some(
+                    "d4eeca55d17830325c8d837f12dd003c60d9ccc2ed89dabbbe6fb02c1e275a74".to_string(),
+                ),
+                replaces: Vec::new(),
+                optional: true,
             },
         ],
     }
+}
+
+/// True when the model can be used: every component it can't work without is
+/// present.
+fn is_installed(model_dir: &Path, components: &[ModelComponent]) -> bool {
+    !components.is_empty()
+        && components
+            .iter()
+            .all(|c| c.optional || component_present(model_dir, c))
+}
+
+/// True for an installed model without the current version of all its files.
+fn lacks_files(model_dir: &Path, components: &[ModelComponent]) -> bool {
+    is_installed(model_dir, components)
+        && components
+            .iter()
+            .any(|c| !model_dir.join(&c.filename).exists())
 }
 
 /// True when the component's file, or an older file it replaces, is on disk.
@@ -812,7 +836,50 @@ mod file_tests {
             size_mb: 0,
             sha256: None,
             replaces: replaces.iter().map(|s| s.to_string()).collect(),
+            optional: false,
         }
+    }
+
+    /// Whether Kokoro is installed, and lacks files, with these files on disk.
+    fn kokoro_with(test: &str, files: &[&str]) -> (bool, bool) {
+        let dir = test_dir(test);
+        for file in files {
+            fs::write(dir.join(file), b"").unwrap();
+        }
+        let components = kokoro_model().components;
+        let result = (
+            is_installed(&dir, &components),
+            lacks_files(&dir, &components),
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        result
+    }
+
+    #[test]
+    fn kokoro_works_while_the_japanese_dictionary_is_missing() {
+        let mut files = vec!["kokoro-v1.0.uint8.onnx", "voices-v1.0.bin"];
+        assert_eq!(kokoro_with("no-dictionary", &files), (true, true));
+        files.push(kokoro::JAPANESE_DICTIONARY);
+        assert_eq!(kokoro_with("all-files", &files), (true, false));
+    }
+
+    #[test]
+    fn startup_downloads_nothing_for_a_model_that_is_not_installed() {
+        assert_eq!(kokoro_with("no-files", &[]), (false, false));
+        assert_eq!(
+            kokoro_with("no-voices", &["kokoro-v1.0.uint8.onnx"]),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn startup_updates_an_installed_model_with_an_older_file() {
+        let files = [
+            "kokoro-quant-convinteger.onnx",
+            "voices-v1.0.bin",
+            kokoro::JAPANESE_DICTIONARY,
+        ];
+        assert_eq!(kokoro_with("older-file", &files), (true, true));
     }
 
     #[test]

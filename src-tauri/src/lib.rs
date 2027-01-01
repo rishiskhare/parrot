@@ -180,9 +180,9 @@ fn initialize_core_logic(
     app_handle.manage(model_manager.clone());
     app_handle.manage(speech_manager);
 
-    // Installed models keep working on their older files while newer ones download.
-    let replacements = model_manager.clone();
-    tauri::async_runtime::spawn(async move { replacements.download_replacements().await });
+    // Installed models keep working while the files they lack download.
+    let models = model_manager.clone();
+    tauri::async_runtime::spawn(async move { models.download_missing_files().await });
 
     // Note: Shortcuts are NOT initialized here.
     // The frontend is responsible for calling the `initialize_shortcuts` command

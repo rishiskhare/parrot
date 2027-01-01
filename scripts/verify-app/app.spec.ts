@@ -88,6 +88,25 @@ test("read aloud: speaks and saves the selected text", async () => {
   expect(overlay.visible, "overlay visible after the read").toBe(false);
 });
 
+test("read aloud: speaks Japanese", async () => {
+  test.setTimeout(4 * 60_000);
+  // Parrot downloads it at startup for a Kokoro installed without it.
+  const kokoro = join(DATA, "models", "kokoro");
+  const hasDictionary = () =>
+    readdirSync(kokoro).some((file) => /^naist-jdic.*\.tar\.gz$/.test(file));
+  await expect
+    .poll(hasDictionary, {
+      message: "the Japanese dictionary downloads",
+      timeout: 2 * 60_000,
+    })
+    .toBe(true);
+  const { settings } = await open("general");
+  await set("Voice", "Alpha (Japanese Female)");
+  await readToEnd("今日は東京へ行きます。");
+  await open("general");
+  await set("Voice", settings["Voice"]);
+});
+
 for (const useShortcut of [false, true]) {
   const how = useShortcut ? "shortcut" : "buttons";
 
