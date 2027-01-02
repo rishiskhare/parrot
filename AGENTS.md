@@ -13,15 +13,18 @@ Prove that a change works before you call it done.
 
 ## Check the running app
 
-`bun run verify:app` builds a separate copy of Parrot, uses it the way a user does, and saves logs and screenshots. It doesn't change the user's own Parrot. It takes over the keyboard and speakers for about 3 minutes, so warn the user first.
+`bun run verify:app` builds a separate copy of Parrot, uses it the way a user does, and saves logs and screenshots. It takes about 4 minutes after the first build. It doesn't change the user's own Parrot, and it copies that Parrot's speech models or downloads them once.
 
+- **On Linux**, it runs on its own virtual screen and speakers, so it works in a cloud session and never disturbs a desktop. Run it before you push.
+- **On macOS**, it takes over the keyboard and speakers, so warn the user first. The app that runs the command needs the Accessibility permission.
 - `bun run verify:app -g history` runs only the checks with "history" in their name.
 - `bun scripts/verify-app/control.ts --help` lists the commands for trying one thing by hand, such as a change that no check covers yet.
 - When a change adds behavior, add a check for it to [app.spec.ts](scripts/verify-app/app.spec.ts).
 - The checks and `control.ts` find controls by their accessible role and name, so give each new control both.
-- The checks don't cover the tray menu, dragging the overlay, how speech sounds, first-run setup, recording a shortcut, updates, Linux or Windows.
+- The checks don't cover the tray menu, how speech sounds, first-run setup, recording a shortcut, updates, Wayland or Windows. On macOS they don't cover dragging the overlay. On Linux they don't cover the pause shortcut, which Parrot doesn't have there.
+- Only one worktree can run it at a time.
 
-It needs macOS. The app that runs the command needs the Accessibility permission, and the user's own Parrot must have the Kokoro-82M and Phonon-31M models. Only one worktree can run it at a time.
+On Linux, it also needs these packages (Ubuntu/Debian): `sudo apt install xvfb openbox dbus-daemon pulseaudio libasound2-plugins xdotool`. The `espeak-ng` on the PATH must be version 1.52, and Ubuntu 24.04 has 1.51. The [build-espeak-ng action](.github/actions/build-espeak-ng/action.yml) shows how to build it.
 
 ## Rules for checks
 

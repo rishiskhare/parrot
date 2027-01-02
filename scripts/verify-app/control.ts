@@ -1,5 +1,5 @@
 // Drives a separate copy of Parrot, so an agent can prove a change works in the
-// real app. Run with --help for the commands. Needs macOS.
+// real app. Run with --help for the commands. Needs macOS or Linux.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
   appendFileSync,
@@ -8,6 +8,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -16,6 +17,8 @@ import { connect } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { formatSpeed, TTS_SPEEDS } from "../../src/lib/utils/ttsSpeed";
+import { desktop } from "./desktop";
+import { Failure, sleep, waitFor } from "./helpers";
 
 const HELP = `Drives a separate copy of Parrot. Every command prints JSON and exits 1 on failure.
 To run the checks in app.spec.ts instead: bun run verify:app
@@ -30,6 +33,7 @@ Usage: bun scripts/verify-app/control.ts <command>
   read <text>                     Select <text> in a window and press the read shortcut
   pause | resume | stop           Click the overlay button. --shortcut presses the keys instead
   skip previous|next              Click the overlay button that goes to another sentence
+  drag <right> <down>             Drag the overlay by this many pixels. Linux only
   menu speed|model <item>         Choose an item in the overlay's speed or model menu
   state [--wait]                  Show the overlay and the last finished read. --wait waits for the read to end
 
@@ -64,11 +68,22 @@ const BINARY = join(WORK, "debug/parrot");
 const SESSION = join(WORK, "session.json");
 const TEXT_WINDOW = join(WORK, "text-window");
 
-const APP_DATA = join(homedir(), "Library/Application Support");
-export const DATA = join(APP_DATA, APP_ID);
-const LOGS = join(homedir(), "Library/Logs", APP_ID);
-/** The models in the user's own Parrot, which the test copy gets clones of. */
-const REAL_MODELS = join(APP_DATA, REAL_APP_ID, "models");
+export const DATA = join(desktop.appData, APP_ID);
+const LOGS = desktop.logs(APP_ID);
+/**
+ * Where the test copy's models come from: the user's own Parrot, or else the
+ * folder that keeps the ones `launch` downloaded.
+ */
+const DOWNLOADED_MODELS = join(homedir(), ".cache/parrot-verify/models");
+const MODEL_FOLDERS = [
+  join(desktop.appData, REAL_APP_ID, "models"),
+  DOWNLOADED_MODELS,
+];
+
+export const READ_KEY = desktop.readKey;
+export const PAUSE_KEY = desktop.pauseKey;
+/** Whether `drag` works here. */
+export const CAN_DRAG = desktop.overlay !== null;
 
 /** Every worktree uses this port, so it also shows whether a copy is running. */
 const PORT = 4477;
@@ -106,33 +121,6 @@ interface HistoryEntry {
   saved: boolean;
 }
 
-class Failure extends Error {}
-
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
-
-async function waitFor<T>(
-  what: string,
-  seconds: number,
-  check: () => Promise<T | false | null | undefined> | T | false | null,
-): Promise<T> {
-  const deadline = Date.now() + seconds * 1000;
-  let lastError: unknown;
-  while (Date.now() < deadline) {
-    try {
-      const value = await check();
-      if (value) return value;
-    } catch (error) {
-      if (error instanceof Failure) throw error;
-      lastError = error;
-    }
-    await sleep(50);
-  }
-  const reason = lastError ? ` Last error: ${String(lastError)}` : "";
-  throw new Failure(
-    `Timed out after ${seconds}s waiting for ${what}.${reason}`,
-  );
-}
-
 async function webdriver<T>(
   method: string,
   path: string,
@@ -149,70 +137,10 @@ async function webdriver<T>(
   return value;
 }
 
-const output = (command: string, args: string[]) =>
-  execFileSync(command, args, { encoding: "utf8", stdio: "pipe" }).trim();
-
-interface Key {
-  /** The shortcut, as Parrot's settings write it. */
-  shortcut: string;
-  /** The key's macOS key code. */
-  code: number;
-}
-
-// F17 and F18, which the real Parrot's shortcuts are unlikely to use.
-export const READ_KEY: Key = { shortcut: "ctrl+alt+shift+f17", code: 64 };
-export const PAUSE_KEY: Key = { shortcut: "ctrl+alt+shift+f18", code: 79 };
-
-function appleScript(script: string): void {
-  try {
-    output("osascript", ["-e", script]);
-  } catch (error) {
-    throw new Failure(
-      `macOS refused to send input. Allow the app running this command in System Settings > Privacy & Security > Accessibility and Automation. ${String(error)}`,
-    );
-  }
-}
-
-const press = (key: Key) =>
-  appleScript(
-    `tell application "System Events" to key code ${key.code} using {control down, option down, shift down}`,
-  );
-
-/** Asks for a process's window to be in front, and returns whether it is. */
-function bringToFront(pid: number): boolean {
-  appleScript(
-    `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`,
-  );
-  const front = output("lsappinfo", ["front"]);
-  const info = output("lsappinfo", ["info", "-only", "pid", front]);
-  return Number(info.match(/=(\d+)/)?.[1]) === pid;
-}
-
-/** Whether a process shows a native menu, which takes the keyboard. */
-function menuIsOpen(pid: number): boolean {
-  const script = `ObjC.import("CoreGraphics");
-    const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0);
-    ObjC.deepUnwrap(ObjC.castRefToObject(list)).some((w) =>
-      w.kCGWindowOwnerPID === ${pid} &&
-      w.kCGWindowLayer === $.CGWindowLevelForKey($.kCGPopUpMenuWindowLevelKey));`;
-  return output("osascript", ["-l", "JavaScript", "-e", script]) === "true";
-}
-
-/** Chooses an item in the open native menu. The first is 1. */
-const chooseMenuItem = (position: number) =>
-  // The first Down arrow highlights the first item. Return chooses it.
-  appleScript(`tell application "System Events"
-    repeat ${position} times
-      key code 125
-      delay 0.05
-    end repeat
-    key code 36
-  end tell`);
-
 /** Whether `pid` is still the test copy, so a reused process ID is never touched. */
 function isTestCopy(pid: number): boolean {
   try {
-    return output("ps", ["-o", "comm=", "-p", String(pid)]) === BINARY;
+    return desktop.program(pid) === BINARY;
   } catch {
     return false;
   }
@@ -241,7 +169,10 @@ async function requireNoOtherCopy(): Promise<void> {
 export function currentSession(): Session {
   if (existsSync(SESSION)) {
     const session: Session = JSON.parse(readFileSync(SESSION, "utf8"));
-    if (isTestCopy(session.pid)) return session;
+    if (isTestCopy(session.pid)) {
+      desktop.attach();
+      return session;
+    }
   }
   throw new Failure("The test copy isn't running. Start it with: launch");
 }
@@ -422,9 +353,13 @@ async function screenshot(session: Session, window: Window, name: string) {
 
 /** What a command ends with: the state it left, and a screenshot of it. */
 async function report(session: Session, name: string) {
+  const overlay = await readOverlay(session);
   return {
-    overlay: await readOverlay(session),
-    screenshot: await screenshot(session, overlayWindow(session), name),
+    overlay,
+    // A hidden overlay shows nothing, and Linux can't take a picture of it.
+    screenshot: overlay.visible
+      ? await screenshot(session, overlayWindow(session), name)
+      : null,
     finishedReads: finishedReads(session).length,
     lastRead: await lastRead(session),
   };
@@ -469,22 +404,22 @@ function build(logPath: string): void {
       ],
       { cwd: REPO, env: { ...process.env, CARGO_TARGET_DIR: WORK }, stdio },
     );
-    const source = join(import.meta.dirname, "text-window.swift");
-    execFileSync("swiftc", [source, "-o", TEXT_WINDOW], { stdio });
+    desktop.buildTextWindow(TEXT_WINDOW, log);
   } catch {
     throw new Failure(`The build failed. See ${logPath}`);
   }
 }
 
+/** The folder to copy a model from, or undefined if it isn't here yet. */
+const modelFolder = (name: string) =>
+  MODEL_FOLDERS.map((folder) => join(folder, name)).find(existsSync);
+
 function seedData(model: string): void {
   rmSync(DATA, { recursive: true, force: true });
   mkdirSync(join(DATA, "models"), { recursive: true });
   for (const name of MODELS) {
-    const folder = join(REAL_MODELS, name);
-    // -c makes a copy-on-write clone, which is instant and takes no space.
-    if (existsSync(folder)) {
-      output("cp", ["-Rc", folder, join(DATA, "models", name)]);
-    }
+    const folder = modelFolder(name);
+    if (folder) desktop.copyFolder(folder, join(DATA, "models", name));
   }
 
   const binding = (id: string, keys: string) => ({
@@ -501,8 +436,8 @@ function seedData(model: string): void {
     update_checks_enabled: false,
     history_limit: 1000,
     bindings: {
-      speak: binding("speak", READ_KEY.shortcut),
-      play_pause: binding("play_pause", PAUSE_KEY.shortcut),
+      speak: binding("speak", READ_KEY),
+      play_pause: binding("play_pause", PAUSE_KEY ?? "disabled"),
     },
   };
   writeFileSync(
@@ -513,7 +448,6 @@ function seedData(model: string): void {
 
 /** Starts a fresh copy that reads with `model` and has every model in `needed`. */
 export async function launch(model: string, needed = [model]) {
-  if (process.platform !== "darwin") throw new Failure("This needs macOS.");
   if (existsSync(SESSION)) {
     const { pid } = JSON.parse(readFileSync(SESSION, "utf8")) as Session;
     if (isTestCopy(pid)) {
@@ -523,12 +457,6 @@ export async function launch(model: string, needed = [model]) {
   if (!MODELS.includes(model)) {
     throw new Failure(`Unknown model: ${model}. Models: ${MODELS.join(", ")}`);
   }
-  const missing = needed.filter((name) => !existsSync(join(REAL_MODELS, name)));
-  if (missing.length > 0) {
-    throw new Failure(
-      `Missing models: ${missing.join(", ")}. Download them on the Models page of your own Parrot first.`,
-    );
-  }
   await requireNoOtherCopy();
   const started = new Date().toISOString().replace(/[:.]/g, "-");
   const evidence = join(WORK, "evidence", started);
@@ -537,11 +465,45 @@ export async function launch(model: string, needed = [model]) {
   // Again, because the build can take minutes.
   await requireNoOtherCopy();
   try {
+    await desktop.start();
+    const missing = needed.filter((name) => !modelFolder(name));
+    if (missing.length > 0) await downloadModels(missing, evidence);
     seedData(model);
     return await start(evidence);
   } catch (error) {
     await cleanup();
     throw error;
+  }
+}
+
+/** Downloads models with a test copy, and keeps them for the next launches. */
+async function downloadModels(names: string[], evidence: string) {
+  seedData(names[0]);
+  const session = await startApp(evidence);
+  for (const name of names) {
+    // The download outlasts a WebDriver command, so this only starts it.
+    await mainWindow(session).run(
+      `window.modelDownload = null;
+      window.__TAURI_INTERNALS__.invoke("download_model", { modelId: arguments[0] })
+        .then(() => { window.modelDownload = "done"; },
+              (error) => { window.modelDownload = String(error); });`,
+      name,
+    );
+    const result = await waitFor(`the download of ${name}`, 10 * 60, () =>
+      mainWindow(session).run<string | null>("return window.modelDownload;"),
+    );
+    if (result !== "done") {
+      throw new Failure(`Couldn't download ${name}: ${result}`);
+    }
+  }
+  await quit(session);
+  mkdirSync(DOWNLOADED_MODELS, { recursive: true });
+  for (const name of names) {
+    // Renamed at the end, so an interrupted copy never counts as the model.
+    const folder = join(DOWNLOADED_MODELS, name);
+    rmSync(`${folder}.partial`, { recursive: true, force: true });
+    desktop.copyFolder(join(DATA, "models", name), `${folder}.partial`);
+    renameSync(`${folder}.partial`, folder);
   }
 }
 
@@ -558,6 +520,12 @@ export async function restart() {
 
 /** Starts the built copy with the data it has, and waits until it can read. */
 async function start(evidence: string) {
+  const session = await startApp(evidence);
+  await waitFor("the model to load", 60, () => modelLoaded(session));
+  return doctor();
+}
+
+async function startApp(evidence: string): Promise<Session> {
   const logPath = join(evidence, "app.log");
   appendFileSync(logPath, START_MARK);
   const log = openSync(logPath, "a");
@@ -586,8 +554,7 @@ async function start(evidence: string) {
   });
   session.webdriver = sessionId;
   save();
-  await waitFor("the model to load", 60, () => modelLoaded(session));
-  return doctor();
+  return session;
 }
 
 /** The loaded model's ID, or null. */
@@ -603,7 +570,7 @@ async function doctor() {
     usesTestData: dataFolder === DATA,
     buildIsCurrent: statSync(BINARY).mtimeMs >= newestSource(),
     modelIsLoaded: Boolean(await modelLoaded(session)),
-    // This needs the Accessibility permission.
+    // On macOS, this needs the Accessibility permission.
     canCopySelectedText: logSinceStart.includes(
       "Enigo initialized successfully",
     ),
@@ -613,20 +580,6 @@ async function doctor() {
     throw new Failure(`Not ready: ${failed.map(([name]) => name).join(", ")}`);
   }
   return { ...checks, evidence: session.evidence };
-}
-
-/** Says what is on the screen, to explain why a read didn't start. */
-function describeScreen(session: Session): string {
-  const app = output("lsappinfo", ["front"]);
-  const front = `In front: ${output("lsappinfo", ["info", "-only", "name", app])}.`;
-  const path = join(session.evidence, `failed-read-${Date.now()}.png`);
-  try {
-    output("screencapture", ["-x", path]);
-    return `${front} Screen: ${path}`;
-  } catch {
-    // macOS needs the Screen Recording permission for this.
-    return `${front} The screen couldn't be saved.`;
-  }
 }
 
 export async function read(text: string) {
@@ -646,9 +599,9 @@ export async function read(text: string) {
       );
     });
     await waitFor("the text window to come to the front", 5, () =>
-      bringToFront(textWindow.pid!),
+      desktop.bringToFront(textWindow.pid!),
     );
-    press(READ_KEY);
+    desktop.press(READ_KEY);
     await waitFor("the read to start speaking", 20, async () => {
       const log = appLog(session).slice(logBefore);
       if (log.includes("No selected text found")) {
@@ -660,7 +613,8 @@ export async function read(text: string) {
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Failure(`${reason} ${describeScreen(session)}`);
+    const picture = join(session.evidence, `failed-read-${Date.now()}.png`);
+    throw new Failure(`${reason} ${desktop.describeScreen(picture)}`);
   } finally {
     await close(textWindow);
   }
@@ -703,7 +657,10 @@ export async function control(
       `Can't ${name}: the overlay ${before.visible ? `shows ${before.buttons.join(", ")}` : "is hidden"}`,
     );
   }
-  if (useShortcut) press(key);
+  if (useShortcut && !key) {
+    throw new Failure("Parrot has no pause shortcut on this system");
+  }
+  if (useShortcut) desktop.press(key!);
   else await overlayWindow(session).click(`button[aria-label="${button}"]`);
   await waitFor(`${name} to show in the overlay`, 5, async () =>
     done(await readOverlay(session)),
@@ -740,6 +697,33 @@ export async function state(wait: boolean) {
   return report(session, "state");
 }
 
+const overlayOnScreen = () => {
+  if (!desktop.overlay) {
+    throw new Failure("Dragging the overlay needs Linux so far");
+  }
+  return desktop.overlay;
+};
+
+/** Where the overlay's top-left corner is on the screen, in pixels. */
+export const overlayPosition = () =>
+  overlayOnScreen().position(currentSession().pid);
+
+/** Drags the overlay with the mouse, by this many pixels. */
+export async function drag(right: number, down: number) {
+  const session = currentSession();
+  if (!(await readOverlay(session)).visible) {
+    throw new Failure("Can't drag: the overlay is hidden");
+  }
+  const before = overlayPosition();
+  await overlayOnScreen().drag(session.pid, right, down);
+  await waitFor(
+    "the overlay to move",
+    5,
+    () => String(overlayPosition()) !== String(before),
+  );
+  return { position: overlayPosition(), ...(await report(session, "drag")) };
+}
+
 /** Chooses an item in one of the overlay's native menus, with the keyboard. */
 export async function menu(name: string, item: string) {
   const session = currentSession();
@@ -766,8 +750,8 @@ export async function menu(name: string, item: string) {
   const label = name === "speed" ? "Speed" : "Model";
   await overlayWindow(session).click(`button[aria-label^="${label}: "]`);
   // Without the menu, the keys would go to the app in front.
-  await waitFor("the menu to open", 5, () => menuIsOpen(session.pid));
-  chooseMenuItem(position + 1);
+  await waitFor("the menu to open", 5, () => desktop.menuIsOpen(session.pid));
+  desktop.chooseMenuItem(position + 1);
   await waitFor(`${item} to show in the overlay`, 30, async () =>
     (await readOverlay(session)).buttons.includes(`${label}: ${item}`),
   );
@@ -914,6 +898,7 @@ export async function cleanup() {
     await quit(session);
     rmSync(SESSION);
   }
+  await desktop.stop();
   // This worktree's copy has quit, so a used port means another one needs the data.
   if (!(await portInUse())) {
     for (const path of [DATA, LOGS]) {
@@ -942,6 +927,13 @@ const commands: Record<string, () => Promise<object>> = {
   doctor,
   restart,
   read: () => read(required(1, 'read "Hello there."')[0]),
+  drag: () => {
+    const [right, down] = required(2, "drag -200 -300").map(Number);
+    if (!Number.isInteger(right) || !Number.isInteger(down)) {
+      throw new Failure("Use whole pixels. Example: drag -200 -300");
+    }
+    return drag(right, down);
+  },
   menu: () => {
     const [name, item] = required(2, 'menu speed "1.5×"');
     return menu(name, item);

@@ -5,11 +5,13 @@ import { expect, test } from "@playwright/test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  CAN_DRAG,
   cleanup,
   click,
   control,
   currentSession,
   DATA,
+  drag,
   finishedPreviews,
   finishedReads,
   historyEntries,
@@ -20,6 +22,7 @@ import {
   modelLoaded,
   MODELS,
   open,
+  overlayPosition,
   PAUSE_KEY,
   read,
   READ_KEY,
@@ -34,6 +37,7 @@ import {
 const SHORT_TEXT = "Parrot reads this short sentence.";
 const LONG_TEXT =
   "This is the first sentence of the text. Here comes the second sentence of the text. The third sentence follows right after it. The fourth sentence ends the text.";
+const NO_PAUSE_SHORTCUT = "Parrot has no pause shortcut on Linux";
 const PAUSE_SECONDS = 4;
 /** An RMS level that silence stays below. */
 const SILENCE = 0.005;
@@ -114,6 +118,7 @@ for (const useShortcut of [false, true]) {
   const how = useShortcut ? "shortcut" : "buttons";
 
   test(`read aloud: pauses with the ${how}`, async () => {
+    test.skip(useShortcut && !PAUSE_KEY, NO_PAUSE_SHORTCUT);
     await read(LONG_TEXT);
     const paused = await control("pause", useShortcut);
     await sleep(PAUSE_SECONDS * 1000);
@@ -155,6 +160,29 @@ test("overlay: skips between sentences", async () => {
   await control("resume", false);
   const { lastRead } = await state(true);
   expect(lastRead?.text, "the text in the history").toBe(LONG_TEXT);
+});
+
+test("overlay: stays where it is dragged", async () => {
+  test.skip(!CAN_DRAG, "control.ts can't drag on macOS yet");
+  /** Where the overlay appears for a new read. */
+  const nextPosition = async () => {
+    await read(LONG_TEXT);
+    const position = overlayPosition();
+    await control("stop", false);
+    return position;
+  };
+  await read(LONG_TEXT);
+  const [x, y] = overlayPosition();
+  const dragged = [x - 200, y - 300];
+  expect((await drag(-200, -300)).position).toEqual(dragged);
+  await control("stop", false);
+  expect(await nextPosition(), "position in the next read").toEqual(dragged);
+  await restart();
+  expect(await nextPosition(), "position after a restart").toEqual(dragged);
+  await open("advanced");
+  await set("Show Overlay", "off");
+  await set("Show Overlay", "on");
+  expect(await nextPosition(), "position after a reset").toEqual([x, y]);
 });
 
 /** Chooses an item in an overlay menu during a read, which must then go on. */
@@ -217,23 +245,24 @@ test("settings: the speed changes the audio", async () => {
 });
 
 test("settings: the pause shortcut changes during a read", async () => {
+  test.skip(!PAUSE_KEY, NO_PAUSE_SHORTCUT);
   const setShortcut = (id: "speak" | "play_pause", binding: string) =>
     mainWindow(currentSession()).invoke("change_binding", { id, binding });
   await open("general");
   await read(LONG_TEXT);
   await set("Play/Pause Shortcut", "off");
   // Another shortcut can take the key only after Parrot releases it.
-  expect(await setShortcut("speak", PAUSE_KEY.shortcut)).toMatchObject({
+  expect(await setShortcut("speak", PAUSE_KEY!)).toMatchObject({
     success: true,
   });
-  await setShortcut("speak", READ_KEY.shortcut);
+  await setShortcut("speak", READ_KEY);
   await set("Play/Pause Shortcut", "on");
   await control("pause", true);
   // macOS can't register F21, so the old key must go on working.
   await setShortcut("play_pause", "ctrl+alt+shift+f21");
   await control("resume", true);
   await control("stop", true);
-  await setShortcut("play_pause", PAUSE_KEY.shortcut);
+  await setShortcut("play_pause", PAUSE_KEY!);
 });
 
 test("settings: the overlay can be turned off", async () => {
