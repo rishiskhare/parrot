@@ -321,6 +321,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::models::has_any_models_available,
         commands::preload_tts_model,
         commands::toggle_tts_pause,
+        commands::skip_sentence,
+        commands::preview_voice,
+        commands::wait_for_voice_preview,
+        commands::stop_voice_preview,
+        commands::drag_overlay,
         commands::audio::get_available_output_devices,
         commands::audio::set_selected_output_device,
         commands::history::get_history_entries,
@@ -460,8 +465,13 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(specta_builder.invoke_handler())
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                overlay::save_position_on_exit(app_handle);
+            }
+        });
 }
 
 #[cfg(test)]

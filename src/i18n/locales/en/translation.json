@@ -70,7 +70,9 @@
       "voice": {
         "title": "Voice",
         "description": "Select which voice to use. Auto follows the language setting.",
-        "auto": "Auto (By Language)"
+        "auto": "Auto (By Language)",
+        "preview": "Preview voice",
+        "stopPreview": "Stop preview"
       }
     },
     "general": {
@@ -110,6 +112,10 @@
     },
     "sound": {
       "title": "Sound",
+      "ttsSpeed": {
+        "title": "Speech Speed",
+        "description": "Playback speed for text-to-speech output."
+      },
       "outputDevice": {
         "title": "Output Device",
         "description": "Select the audio output device for speech",
@@ -120,12 +126,7 @@
     "advanced": {
       "groups": {
         "app": "App",
-        "speech": "Speech",
         "history": "History"
-      },
-      "ttsSpeed": {
-        "title": "Speech Speed",
-        "description": "Playback speed for text-to-speech output."
       },
       "startHidden": {
         "label": "Start Hidden",
@@ -141,7 +142,7 @@
       },
       "overlay": {
         "label": "Show Overlay",
-        "description": "Show the text being read in a bar at the bottom of the screen. Off by default on Linux, where some compositors give the overlay keyboard focus."
+        "description": "Show the text being read in a small bar. Drag it anywhere on the screen. To move it back to the bottom, turn this off and on again. Off by default on Linux, where some compositors give the overlay keyboard focus."
       },
       "modelUnload": {
         "title": "Unload Model",
@@ -249,6 +250,8 @@
     "stop": "Stop",
     "pause": "Pause",
     "resume": "Resume",
+    "previousSentence": "Previous sentence",
+    "nextSentence": "Next sentence",
     "speed": "Speed",
     "model": "Model"
   }

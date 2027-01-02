@@ -5,11 +5,15 @@ import { expect, test } from "@playwright/test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  CAN_DRAG,
   cleanup,
   click,
   control,
   currentSession,
   DATA,
+  drag,
+  finishedLoads,
+  finishedPreviews,
   finishedReads,
   historyEntries,
   lastRead,
@@ -19,12 +23,15 @@ import {
   modelLoaded,
   MODELS,
   open,
+  overlayPosition,
   PAUSE_KEY,
   read,
   READ_KEY,
   readRestarts,
   restart,
   set,
+  skip,
+  startedPlaybacks,
   state,
   TAURI,
 } from "./control";
@@ -32,6 +39,7 @@ import {
 const SHORT_TEXT = "Parrot reads this short sentence.";
 const LONG_TEXT =
   "This is the first sentence of the text. Here comes the second sentence of the text. The third sentence follows right after it. The fourth sentence ends the text.";
+const NO_PAUSE_SHORTCUT = "Parrot has no pause shortcut on Linux";
 const PAUSE_SECONDS = 4;
 /** An RMS level that silence stays below. */
 const SILENCE = 0.005;
@@ -71,11 +79,12 @@ test("settings: every page opens", async () => {
   const { settings: general } = await open("general");
   expect(Object.keys(general)).toContain("Read Aloud Shortcut");
   expect(Object.keys(general)).toContain("Voice");
+  expect(general["Speech Speed"]).toBe("1×");
   const { text: models } = await open("models");
   expect(models).toContain("Kokoro-82M");
   expect(models).toContain("Phonon-31M");
   const { settings: advanced } = await open("advanced");
-  expect(advanced["Speech Speed"]).toBe("1×");
+  expect(Object.keys(advanced)).toContain("Show Overlay");
   const { text: history } = await open("history");
   expect(history).toContain("No spoken text yet");
   const { settings: about } = await open("about");
@@ -111,6 +120,7 @@ for (const useShortcut of [false, true]) {
   const how = useShortcut ? "shortcut" : "buttons";
 
   test(`read aloud: pauses with the ${how}`, async () => {
+    test.skip(useShortcut && !PAUSE_KEY, NO_PAUSE_SHORTCUT);
     await read(LONG_TEXT);
     const paused = await control("pause", useShortcut);
     await sleep(PAUSE_SECONDS * 1000);
@@ -138,6 +148,56 @@ for (const useShortcut of [false, true]) {
     expect(after, "finished reads").toBe(before);
   });
 }
+
+test("overlay: skips between sentences", async () => {
+  const sentences = LONG_TEXT.split(/(?<=\.) /);
+  await read(LONG_TEXT);
+  // A paused read stays at the sentence a skip chose.
+  const { overlay } = await control("pause", false);
+  expect(overlay.text, "caption before the skips").toBe(sentences[0]);
+  expect((await skip("next")).overlay.text).toBe(sentences[1]);
+  expect((await skip("next")).overlay.text).toBe(sentences[2]);
+  expect((await skip("previous")).overlay.text).toBe(sentences[1]);
+  expect((await skip("previous")).overlay.text).toBe(sentences[0]);
+  await control("resume", false);
+  const { lastRead } = await state(true);
+  expect(lastRead?.text, "the text in the history").toBe(LONG_TEXT);
+});
+
+test("overlay: stays where it is dragged", async () => {
+  test.skip(!CAN_DRAG, "control.ts can't drag on macOS yet");
+  /** Where the overlay appears for a new read. */
+  const nextPosition = async () => {
+    await read(LONG_TEXT);
+    const position = overlayPosition();
+    await control("stop", false);
+    return position;
+  };
+  await read(LONG_TEXT);
+  const [x, y] = overlayPosition();
+  expect((await drag(-200, -300)).position).toEqual([x - 200, y - 300]);
+  await control("stop", false);
+  expect(await nextPosition(), "position in the next read").toEqual([
+    x - 200,
+    y - 300,
+  ]);
+
+  await read(LONG_TEXT);
+  await drag(50, 60);
+  await restart();
+  expect(await nextPosition(), "position after quitting in a read").toEqual([
+    x - 150,
+    y - 240,
+  ]);
+
+  await read(LONG_TEXT);
+  await drag(50, 60);
+  await open("advanced");
+  await set("Show Overlay", "off");
+  await set("Show Overlay", "on");
+  await control("stop", false);
+  expect(await nextPosition(), "position after a reset").toEqual([x, y]);
+});
 
 /** Chooses an item in an overlay menu during a read, which must then go on. */
 async function changeDuringRead(name: string, item: string) {
@@ -171,8 +231,83 @@ test("overlay: the model menu changes a read", async () => {
   expect(await modelLoaded(currentSession())).toBe("kokoro");
 });
 
-test("settings: the speed changes the audio", async () => {
+test("settings: previews the voice", async () => {
+  const session = currentSession();
+  const entriesBefore = (await historyEntries(session)).length;
+  const previewsBefore = finishedPreviews(session);
+  await open("general");
+  await click("Preview voice");
+  let overlayShown = false;
+  await expect
+    .poll(
+      async () => {
+        overlayShown ||= (await state(false)).overlay.visible;
+        return finishedPreviews(session);
+      },
+      {
+        message: "the preview finishes",
+        timeout: 30_000,
+        intervals: [100],
+      },
+    )
+    .toBe(previewsBefore + 1);
+  expect(overlayShown, "overlay shown by the preview").toBe(false);
+  expect(await historyEntries(session), "history").toHaveLength(entriesBefore);
+  await readToEnd(SHORT_TEXT);
+});
+
+test("settings: a cancelled preview unloads the model", async () => {
+  const session = currentSession();
+  const model = () => modelLoaded(session);
   await open("advanced");
+  await set("Unload Model", "Immediately");
+  await open("general");
+  // The voice list needs the model.
+  await expect.poll(model, { timeout: 30_000 }).not.toBeNull();
+  await click("Preview voice");
+  await set("Speech Speed", "1.25×");
+  await expect.poll(model, "model after a speed change").toBeNull();
+
+  // The cancelled preview can take a moment to end.
+  await expect
+    .poll(() =>
+      mainWindow(session).run<boolean>(
+        `return document.querySelector('[aria-label="Preview voice"]') !== null;`,
+      ),
+    )
+    .toBe(true);
+  const loadsBefore = finishedLoads(session);
+  await click("Preview voice");
+  await click("Stop preview");
+  expect(finishedLoads(session), "the model still loads").toBe(loadsBefore);
+  await expect
+    .poll(() => finishedLoads(session), { timeout: 30_000 })
+    .toBe(loadsBefore + 1);
+  await expect.poll(model, "model after a stop while loading").toBeNull();
+
+  // A page that closes stops its preview, also when voice lists that wait for
+  // the model keep the app busy.
+  const playbacksBefore = startedPlaybacks(session);
+  await mainWindow(session).run(
+    `const { invoke } = window.__TAURI_INTERNALS__;
+    for (let i = 0; i < 8; i++) invoke("get_voices");
+    invoke("preview_voice");
+    invoke("stop_voice_preview");`,
+  );
+  await expect
+    .poll(() => finishedLoads(session), { timeout: 30_000 })
+    .toBe(loadsBefore + 2);
+  await sleep(3000);
+  expect(startedPlaybacks(session), "playbacks").toBe(playbacksBefore);
+
+  await set("Speech Speed", "1×");
+  await open("advanced");
+  await set("Unload Model", "Never");
+  await readToEnd(SHORT_TEXT);
+});
+
+test("settings: the speed changes the audio", async () => {
+  await open("general");
   await set("Speech Speed", "1×");
   const { audioSeconds: normal } = await readToEnd(SHORT_TEXT);
   await set("Speech Speed", "2×");
@@ -181,23 +316,24 @@ test("settings: the speed changes the audio", async () => {
 });
 
 test("settings: the pause shortcut changes during a read", async () => {
+  test.skip(!PAUSE_KEY, NO_PAUSE_SHORTCUT);
   const setShortcut = (id: "speak" | "play_pause", binding: string) =>
     mainWindow(currentSession()).invoke("change_binding", { id, binding });
   await open("general");
   await read(LONG_TEXT);
   await set("Play/Pause Shortcut", "off");
   // Another shortcut can take the key only after Parrot releases it.
-  expect(await setShortcut("speak", PAUSE_KEY.shortcut)).toMatchObject({
+  expect(await setShortcut("speak", PAUSE_KEY!)).toMatchObject({
     success: true,
   });
-  await setShortcut("speak", READ_KEY.shortcut);
+  await setShortcut("speak", READ_KEY);
   await set("Play/Pause Shortcut", "on");
   await control("pause", true);
   // macOS can't register F21, so the old key must go on working.
   await setShortcut("play_pause", "ctrl+alt+shift+f21");
   await control("resume", true);
   await control("stop", true);
-  await setShortcut("play_pause", PAUSE_KEY.shortcut);
+  await setShortcut("play_pause", PAUSE_KEY!);
 });
 
 test("settings: the overlay can be turned off", async () => {

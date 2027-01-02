@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import {
   defaultSettings,
   emitEvent,
@@ -43,7 +43,7 @@ const voice = (id: string, name: string, language: string, gender: string) => ({
   gender,
 });
 
-async function openModels(page: import("@playwright/test").Page) {
+async function openModels(page: Page) {
   await page.goto("/");
   await page.getByText("Models", { exact: true }).first().click();
   await expect(page.getByText("Kokoro-82M").first()).toBeVisible();
@@ -180,8 +180,10 @@ test.describe("Model settings", () => {
     const picker = page.getByRole("button", { name: "Sam (American Male)" });
     await expect(picker).toBeEnabled();
 
-    // The reset button is next to the picker.
-    await picker.locator("xpath=../following-sibling::button").click();
+    await page
+      .getByRole("group", { name: "Voice" })
+      .getByRole("button", { name: "Reset" })
+      .click();
     await expect(
       page.getByRole("button", { name: "Auto (By Language)" }),
     ).toBeEnabled();
@@ -190,6 +192,99 @@ test.describe("Model settings", () => {
       { voices: { kokoro: "af_heart", english: "v2" } },
       { voices: { kokoro: "af_heart" } },
     ]);
+  });
+
+  test.describe("voice preview", () => {
+    const play = (page: Page) =>
+      page.getByRole("button", { name: "Preview voice" });
+    const stop = (page: Page) =>
+      page.getByRole("button", { name: "Stop preview" });
+    const previewCalls = async (page: Page) =>
+      (await invokeCalls(page))
+        .map((call) => call.cmd)
+        .filter((cmd) => ["preview_voice", "stop_voice_preview"].includes(cmd));
+
+    /** Opens General with a preview that plays until it is stopped. */
+    async function startPreview(page: Page) {
+      await mockTauri(page, {
+        get_available_models: [
+          model({ id: "kokoro", name: "Kokoro-82M", is_downloaded: true }),
+        ],
+        get_current_model: "kokoro",
+        get_voices: [voice("af_heart", "Heart", "en-US", "Female")],
+        wait_for_voice_preview: { __pending: true },
+      });
+      await page.goto("/");
+      await play(page).click();
+      await expect(stop(page)).toBeVisible();
+    }
+
+    test("plays and stops", async ({ page }) => {
+      await startPreview(page);
+      const before = (await previewCalls(page)).lastIndexOf("preview_voice");
+      await stop(page).click();
+      await expect(play(page)).toBeVisible();
+      expect((await previewCalls(page)).slice(before)).toEqual([
+        "preview_voice",
+        "stop_voice_preview",
+      ]);
+    });
+
+    test("offers to play again when it ends", async ({ page }) => {
+      await startPreview(page);
+      await stop(page).click();
+      await setResponse(page, "wait_for_voice_preview", null);
+      await play(page).click();
+      await expect
+        .poll(async () => (await previewCalls(page)).at(-1))
+        .toBe("preview_voice");
+      await expect(play(page)).toBeVisible();
+    });
+
+    test("stops when another voice is chosen", async ({ page }) => {
+      await startPreview(page);
+      await page.getByRole("button", { name: "Auto (By Language)" }).click();
+      await page
+        .getByRole("option", { name: "Heart (American Female)" })
+        .click();
+      await expect(play(page)).toBeEnabled();
+      expect((await previewCalls(page)).at(-1)).toBe("stop_voice_preview");
+    });
+
+    test("goes on when the voice list loads", async ({ page }) => {
+      await mockTauri(page, {
+        get_available_models: [
+          model({ id: "kokoro", name: "Kokoro-82M", is_downloaded: true }),
+        ],
+        get_current_model: "kokoro",
+        get_app_settings: {
+          ...defaultSettings,
+          selected_voices: { kokoro: "af_heart" },
+        },
+        get_voices: [],
+        wait_for_voice_preview: { __pending: true },
+      });
+      await page.goto("/");
+      await play(page).click();
+      await expect(stop(page)).toBeVisible();
+      await setResponse(page, "get_voices", [
+        voice("af_heart", "Heart", "en-US", "Female"),
+      ]);
+      await page.getByRole("button", { name: "Auto (By Language)" }).click();
+      await expect(
+        page.getByRole("button", { name: "Heart (American Female)" }),
+      ).toBeVisible();
+      await expect(stop(page)).toBeVisible();
+      expect((await previewCalls(page)).at(-1)).toBe("preview_voice");
+    });
+
+    test("stops when the page closes", async ({ page }) => {
+      await startPreview(page);
+      await page.getByRole("button", { name: "Models", exact: true }).click();
+      await expect
+        .poll(async () => (await previewCalls(page)).at(-1))
+        .toBe("stop_voice_preview");
+    });
   });
 
   test("offers only voices for a model with one language", async ({ page }) => {

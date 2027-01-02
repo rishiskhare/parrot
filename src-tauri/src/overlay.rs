@@ -3,9 +3,10 @@
 //! it appears, and all animation happens in CSS (SpeakingOverlay.css).
 
 use crate::input;
-use crate::settings::{self, OverlayPosition};
+use crate::settings::{self, OverlayPlacement, OverlayPosition};
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
@@ -56,10 +57,21 @@ const FADE_OUT: Duration = Duration::from_millis(150);
 /// only if no later show or hide was requested in the meantime.
 static OVERLAY_GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// Where the overlay was before the user dragged it, since it last appeared.
+static DRAG_START: Mutex<Option<PhysicalPosition<i32>>> = Mutex::new(None);
+
+/// What the overlay shows while Parrot speaks.
+#[derive(Serialize, Clone, PartialEq)]
+pub struct OverlayCaption {
+    pub text: String,
+    /// Whether the user can skip to a next sentence.
+    pub has_next_sentence: bool,
+}
+
 #[derive(Serialize, Clone)]
 struct ShowPayload {
     state: &'static str,
-    text: Option<String>,
+    caption: Option<OverlayCaption>,
 }
 
 #[cfg(target_os = "linux")]
@@ -184,10 +196,77 @@ fn is_mouse_within_monitor(
         && mouse_y < (monitor_y + monitor_height as i32)
 }
 
-/// Top-left corner, in logical pixels, that centers the overlay at the bottom of
-/// the monitor under the cursor.
+/// The part of a monitor the overlay can be on, in logical pixels.
+#[derive(Debug, Clone, Copy)]
+struct Area {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl Area {
+    fn of(monitor: &tauri::Monitor) -> Self {
+        // As in `default_overlay_position`, the macOS panel can cover the dock.
+        #[cfg(target_os = "macos")]
+        let (position, size) = (*monitor.position(), *monitor.size());
+        #[cfg(not(target_os = "macos"))]
+        let (position, size) = (monitor.work_area().position, monitor.work_area().size);
+        let position = position.to_logical::<f64>(monitor.scale_factor());
+        let size = size.to_logical::<f64>(monitor.scale_factor());
+        Self {
+            x: position.x,
+            y: position.y,
+            width: size.width,
+            height: size.height,
+        }
+    }
+
+    /// How far the overlay can move to the right and down inside the area.
+    fn room(&self) -> (f64, f64) {
+        (
+            (self.width - OVERLAY_WIDTH).max(0.0),
+            (self.height - OVERLAY_HEIGHT).max(0.0),
+        )
+    }
+
+    /// The top-left corner of the overlay for a placement.
+    fn position_of(&self, placement: OverlayPlacement) -> (f64, f64) {
+        let (right, down) = self.room();
+        (
+            self.x + placement.x.clamp(0.0, 1.0) * right,
+            self.y + placement.y.clamp(0.0, 1.0) * down,
+        )
+    }
+
+    /// The placement closest to the overlay's top-left corner.
+    fn placement_of(&self, (x, y): (f64, f64)) -> OverlayPlacement {
+        let (right, down) = self.room();
+        let share = |offset: f64, room: f64| {
+            if room > 0.0 {
+                (offset / room).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        OverlayPlacement {
+            x: share(x - self.x, right),
+            y: share(y - self.y, down),
+        }
+    }
+}
+
+/// Top-left corner, in logical pixels, for the overlay on the monitor under the
+/// cursor: where the user dragged it, or else centered at the bottom.
 fn calculate_overlay_position(app_handle: &AppHandle) -> Option<(f64, f64)> {
     let monitor = get_monitor_with_cursor(app_handle)?;
+    Some(match settings::get_settings(app_handle).overlay_placement {
+        Some(placement) => Area::of(&monitor).position_of(placement),
+        None => default_overlay_position(&monitor),
+    })
+}
+
+fn default_overlay_position(monitor: &tauri::Monitor) -> (f64, f64) {
     let scale = monitor.scale_factor();
 
     // Use work area for horizontal centering (respects side docks).
@@ -207,7 +286,64 @@ fn calculate_overlay_position(app_handle: &AppHandle) -> Option<(f64, f64)> {
         - OVERLAY_HEIGHT
         - OVERLAY_BOTTOM_OFFSET;
 
-    Some((x, y))
+    (x, y)
+}
+
+/// Lets the user drag the overlay until they release the mouse button. Called
+/// when the button is pressed on it.
+pub fn start_dragging(app_handle: &AppHandle) {
+    let Some(window) = app_handle.get_webview_window(OVERLAY_LABEL) else {
+        return;
+    };
+    if let Ok(position) = window.outer_position() {
+        lock_drag_start().get_or_insert(position);
+    }
+    if let Err(e) = window.start_dragging() {
+        log::warn!("Failed to drag the overlay: {e}");
+    }
+}
+
+/// Saves where the user dragged the overlay, if it moved. The system reports no
+/// end of a drag, so this runs when the overlay hides or the app exits. Returns
+/// whether the position was saved.
+fn save_dragged_position(app_handle: &AppHandle, window: &WebviewWindow) -> bool {
+    let Some(start) = lock_drag_start().take() else {
+        return false;
+    };
+    // Wayland hides where windows are, so there the position doesn't change.
+    let (Ok(position), Ok(Some(monitor))) = (window.outer_position(), window.current_monitor())
+    else {
+        return false;
+    };
+    if position == start {
+        return false;
+    }
+    let position = position.to_logical::<f64>(monitor.scale_factor());
+    let mut settings = settings::get_settings(app_handle);
+    settings.overlay_placement = Some(Area::of(&monitor).placement_of((position.x, position.y)));
+    settings::write_settings(app_handle, settings);
+    true
+}
+
+/// Ignores where the user dragged the overlay since it last appeared, so that
+/// hiding it doesn't save that position. A later drag counts again.
+pub fn forget_drag() {
+    lock_drag_start().take();
+}
+
+/// Saves the position if the app exits while the overlay is still showing.
+pub fn save_position_on_exit(app_handle: &AppHandle) {
+    let Some(window) = app_handle.get_webview_window(OVERLAY_LABEL) else {
+        return;
+    };
+    if save_dragged_position(app_handle, &window) {
+        // The store plugin writes its file before this runs.
+        settings::save_to_disk(app_handle);
+    }
+}
+
+fn lock_drag_start() -> MutexGuard<'static, Option<PhysicalPosition<i32>>> {
+    DRAG_START.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 fn position_overlay(app_handle: &AppHandle, overlay_window: &WebviewWindow) {
@@ -331,11 +467,11 @@ pub fn show_processing_overlay(app_handle: &AppHandle) {
 }
 
 /// Shows the text being spoken.
-pub fn show_speaking_overlay(app_handle: &AppHandle, text: Option<String>) {
-    show_overlay(app_handle, "speaking", text);
+pub fn show_speaking_overlay(app_handle: &AppHandle, caption: OverlayCaption) {
+    show_overlay(app_handle, "speaking", Some(caption));
 }
 
-fn show_overlay(app_handle: &AppHandle, state: &'static str, text: Option<String>) {
+fn show_overlay(app_handle: &AppHandle, state: &'static str, caption: Option<OverlayCaption>) {
     let generation = OVERLAY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app_handle.clone();
     // Callers run on worker threads, but monitor and window queries go
@@ -358,7 +494,7 @@ fn show_overlay(app_handle: &AppHandle, state: &'static str, text: Option<String
         let _ = window.show();
         #[cfg(target_os = "windows")]
         force_overlay_topmost(&window);
-        let _ = window.emit("show-overlay", ShowPayload { state, text });
+        let _ = window.emit("show-overlay", ShowPayload { state, caption });
     });
 }
 
@@ -380,6 +516,7 @@ pub fn hide_speaking_overlay(app_handle: &AppHandle) {
             let target = window.clone();
             let _ = window.run_on_main_thread(move || {
                 if OVERLAY_GENERATION.load(Ordering::SeqCst) == generation {
+                    save_dragged_position(&app, &target);
                     let _ = target.hide();
                 }
             });
@@ -388,6 +525,69 @@ pub fn hide_speaking_overlay(app_handle: &AppHandle) {
 }
 
 /// Shows a caption while speaking.
-pub fn show_overlay_caption(app_handle: &AppHandle, caption: &str) {
-    let _ = app_handle.emit_to(OVERLAY_LABEL, "overlay-text", caption);
+pub fn show_overlay_caption(app_handle: &AppHandle, caption: &OverlayCaption) {
+    let _ = app_handle.emit_to(OVERLAY_LABEL, "overlay-caption", caption);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAPTOP: Area = Area {
+        x: 0.0,
+        y: 25.0,
+        width: 1440.0,
+        height: 875.0,
+    };
+    /// A bigger screen to the left of the laptop.
+    const MONITOR: Area = Area {
+        x: -2560.0,
+        y: -300.0,
+        width: 2560.0,
+        height: 1440.0,
+    };
+
+    #[test]
+    fn a_dragged_overlay_appears_where_it_was_left() {
+        for (area, position) in [(LAPTOP, (100.0, 400.0)), (MONITOR, (-900.0, -200.0))] {
+            let (x, y) = area.position_of(area.placement_of(position));
+            assert!((x - position.0).abs() < 1e-6 && (y - position.1).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_dragged_overlay_keeps_its_place_on_another_screen() {
+        let bottom_right = LAPTOP.placement_of((1440.0 - OVERLAY_WIDTH, 900.0 - OVERLAY_HEIGHT));
+        assert_eq!(
+            MONITOR.position_of(bottom_right),
+            (-OVERLAY_WIDTH, 1140.0 - OVERLAY_HEIGHT)
+        );
+    }
+
+    #[test]
+    fn a_dragged_overlay_stays_on_the_screen() {
+        // Partly off the top left, and a saved value from an edited file.
+        let top_left = LAPTOP.placement_of((-200.0, -50.0));
+        assert_eq!(LAPTOP.position_of(top_left), (0.0, 25.0));
+        let beyond = OverlayPlacement { x: 7.0, y: -3.0 };
+        assert_eq!(
+            LAPTOP.position_of(beyond),
+            (1440.0 - OVERLAY_WIDTH, LAPTOP.y)
+        );
+    }
+
+    #[test]
+    fn a_screen_smaller_than_the_overlay_shows_its_top_left() {
+        let tiny = Area {
+            x: 10.0,
+            y: 20.0,
+            width: 300.0,
+            height: 100.0,
+        };
+        let placement = tiny.placement_of((50.0, 60.0));
+        assert_eq!(placement, OverlayPlacement { x: 0.0, y: 0.0 });
+        assert_eq!(tiny.position_of(placement), (10.0, 20.0));
+        let from_another_screen = OverlayPlacement { x: 1.0, y: 1.0 };
+        assert_eq!(tiny.position_of(from_another_screen), (10.0, 20.0));
+    }
 }

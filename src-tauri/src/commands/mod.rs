@@ -3,6 +3,7 @@ pub mod history;
 pub mod models;
 
 use crate::managers::history::HistoryManager;
+use crate::managers::playback::SentenceSkip;
 use crate::managers::tts::TTSManager;
 use crate::settings::{get_settings, write_settings, AppSettings, LogLevel};
 use crate::utils::cancel_current_operation;
@@ -192,4 +193,45 @@ pub fn toggle_tts_pause(tts_manager: State<'_, Arc<TTSManager>>) -> Result<bool,
     tts_manager
         .toggle_pause()
         .map_err(|e| format!("Failed to toggle TTS pause: {}", e))
+}
+
+#[specta::specta]
+#[tauri::command]
+pub fn skip_sentence(tts_manager: State<'_, Arc<TTSManager>>, skip: SentenceSkip) {
+    tts_manager.skip_sentence(skip);
+}
+
+/// Starts to speak a phrase with the selected voice. An error reaches the user
+/// as a `tts-error` event, as for a read.
+#[specta::specta]
+#[tauri::command]
+pub fn preview_voice(tts_manager: State<'_, Arc<TTSManager>>) {
+    // Not async, so that it runs on the main thread like `stop_voice_preview`.
+    // An async command can start late, after the stop that should have ended it.
+    tts_manager.preview_voice();
+}
+
+/// Returns when the latest voice preview ends.
+#[specta::specta]
+#[tauri::command]
+pub async fn wait_for_voice_preview(tts_manager: State<'_, Arc<TTSManager>>) -> Result<(), String> {
+    let tts_manager = Arc::clone(&tts_manager);
+    tauri::async_runtime::spawn_blocking(move || tts_manager.wait_for_voice_preview())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[specta::specta]
+#[tauri::command]
+pub fn stop_voice_preview(tts_manager: State<'_, Arc<TTSManager>>) {
+    if tts_manager.stop_voice_preview() {
+        tts_manager.maybe_unload_immediately("the voice preview");
+    }
+}
+
+/// Moves the overlay with the mouse until the button is released.
+#[specta::specta]
+#[tauri::command]
+pub fn drag_overlay(app: AppHandle) {
+    crate::overlay::start_dragging(&app);
 }

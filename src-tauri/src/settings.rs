@@ -93,6 +93,15 @@ pub enum OverlayPosition {
     Bottom,
 }
 
+/// Where the user dragged the overlay, as a share of the room it has to move
+/// on a screen: 0 is the left or top edge, and 1 the right or bottom edge. It
+/// fits every screen, whatever its size.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Type)]
+pub struct OverlayPlacement {
+    pub x: f64,
+    pub y: f64,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelUnloadTimeout {
@@ -183,6 +192,9 @@ pub struct AppSettings {
     pub selected_voices: HashMap<String, String>,
     #[serde(default = "default_overlay_position")]
     pub overlay_position: OverlayPosition,
+    /// `None` until the user drags the overlay away from `overlay_position`.
+    #[serde(default)]
+    pub overlay_placement: Option<OverlayPlacement>,
     #[serde(default = "default_log_level")]
     pub log_level: LogLevel,
     #[serde(default)]
@@ -298,6 +310,7 @@ pub fn get_default_settings() -> AppSettings {
         selected_language: "auto".to_string(),
         selected_voices: HashMap::new(),
         overlay_position: default_overlay_position(),
+        overlay_placement: None,
         log_level: default_log_level(),
         model_unload_timeout: ModelUnloadTimeout::Never,
         history_limit: default_history_limit(),
@@ -460,6 +473,17 @@ pub fn write_settings(app: &AppHandle, settings: AppSettings) {
     let _ = app.emit("settings-changed", ());
 }
 
+/// Writes the settings file now. Otherwise the store writes it shortly after a
+/// change, which is too late during an exit.
+pub fn save_to_disk(app: &AppHandle) {
+    let saved = app
+        .store(SETTINGS_STORE_PATH)
+        .and_then(|store| store.save());
+    if let Err(e) = saved {
+        log::error!("Failed to save the settings: {e}");
+    }
+}
+
 pub fn get_bindings(app: &AppHandle) -> HashMap<String, ShortcutBinding> {
     let settings = get_settings(app);
 
@@ -542,6 +566,20 @@ mod tests {
         assert_eq!(parsed.selected_model, defaults.selected_model);
         assert_eq!(parsed.tts_speed, defaults.tts_speed);
         assert_eq!(parsed.history_limit, defaults.history_limit);
+    }
+
+    #[test]
+    fn settings_keep_where_the_overlay_was_dragged() {
+        let mut stored = serde_json::to_value(get_default_settings()).unwrap();
+        stored.as_object_mut().unwrap().remove("overlay_placement");
+        let (mut settings, repaired) = parse_settings(&stored);
+        assert!(!repaired, "settings from before the overlay could move");
+        assert_eq!(settings.overlay_placement, None);
+
+        settings.overlay_placement = Some(OverlayPlacement { x: 0.25, y: 0.5 });
+        let (parsed, repaired) = parse_settings(&serde_json::to_value(&settings).unwrap());
+        assert!(!repaired);
+        assert_eq!(parsed.overlay_placement, settings.overlay_placement);
     }
 
     #[test]

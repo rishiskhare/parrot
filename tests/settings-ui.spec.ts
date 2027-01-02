@@ -49,6 +49,21 @@ test.describe("Settings UI (mocked Tauri backend)", () => {
     expect(errors).toEqual([]);
   });
 
+  test("the speech speed is on the General page", async ({ page }) => {
+    await page.goto("/");
+    await page
+      .getByRole("group", { name: "Speech Speed" })
+      .getByRole("button", { name: "1×" })
+      .click();
+    await page.getByRole("option", { name: "1.5×" }).click();
+    await expect
+      .poll(() => invokeCalls(page))
+      .toContainEqual({
+        cmd: "change_tts_speed_setting",
+        args: { speed: 1.5 },
+      });
+  });
+
   test("leaving the page while recording restores the shortcut", async ({
     page,
   }) => {

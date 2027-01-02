@@ -291,6 +291,36 @@ async toggleTtsPause() : Promise<Result<boolean, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async skipSentence(skip: SentenceSkip) : Promise<void> {
+    await TAURI_INVOKE("skip_sentence", { skip });
+},
+/**
+ * Starts to speak a phrase with the selected voice. An error reaches the user
+ * as a `tts-error` event, as for a read.
+ */
+async previewVoice() : Promise<void> {
+    await TAURI_INVOKE("preview_voice");
+},
+/**
+ * Returns when the latest voice preview ends.
+ */
+async waitForVoicePreview() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("wait_for_voice_preview") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async stopVoicePreview() : Promise<void> {
+    await TAURI_INVOKE("stop_voice_preview");
+},
+/**
+ * Moves the overlay with the mouse until the button is released.
+ */
+async dragOverlay() : Promise<void> {
+    await TAURI_INVOKE("drag_overlay");
+},
 async getAvailableOutputDevices() : Promise<Result<AudioDevice[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_available_output_devices") };
@@ -371,7 +401,11 @@ export type AppSettings = { bindings: Partial<{ [key in string]: ShortcutBinding
 /**
  * Voice ID chosen for each model ID. A model without an entry uses Auto.
  */
-selected_voices?: Partial<{ [key in string]: string }>; overlay_position?: OverlayPosition; log_level?: LogLevel; model_unload_timeout?: ModelUnloadTimeout; history_limit?: number; history_retention_period?: HistoryRetentionPeriod; show_tray_icon?: boolean; tts_speed?: number }
+selected_voices?: Partial<{ [key in string]: string }>; overlay_position?: OverlayPosition; 
+/**
+ * `None` until the user drags the overlay away from `overlay_position`.
+ */
+overlay_placement?: OverlayPlacement | null; log_level?: LogLevel; model_unload_timeout?: ModelUnloadTimeout; history_limit?: number; history_retention_period?: HistoryRetentionPeriod; show_tray_icon?: boolean; tts_speed?: number }
 export type AudioDevice = { index: string; name: string; is_default: boolean }
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
 export type EngineType = "Kokoro" | "Phonon"
@@ -413,7 +447,17 @@ filename: string; size_mb: number; is_downloaded: boolean; is_downloading: boole
  */
 components: ModelComponent[] }
 export type ModelUnloadTimeout = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1" | "sec_5"
+/**
+ * Where the user dragged the overlay, as a share of the room it has to move
+ * on a screen: 0 is the left or top edge, and 1 the right or bottom edge. It
+ * fits every screen, whatever its size.
+ */
+export type OverlayPlacement = { x: number; y: number }
 export type OverlayPosition = "none" | "bottom"
+/**
+ * Which sentence to skip to.
+ */
+export type SentenceSkip = "previous" | "next"
 export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
 /**
  * A voice a model can speak with.
