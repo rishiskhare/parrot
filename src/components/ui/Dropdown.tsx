@@ -49,6 +49,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
     if (!isOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault(); // Keeps a dialog around the list open.
         setIsOpen(false);
         buttonRef.current?.focus();
       }

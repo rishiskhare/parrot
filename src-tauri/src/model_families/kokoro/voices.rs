@@ -36,10 +36,11 @@ fn describe_voice(id: &str) -> Option<Voice> {
         id: id.to_string(),
         name,
         language: language.tag.to_string(),
-        gender: match id.chars().nth(1) {
+        gender: Some(match id.chars().nth(1) {
             Some('m') => VoiceGender::Male,
             _ => VoiceGender::Female,
-        },
+        }),
+        is_cloned: false,
     })
 }
 
@@ -208,8 +209,9 @@ mod tests {
             let voice = describe_voice(id).unwrap();
             (voice.name, voice.language, voice.gender)
         };
-        let expected =
-            |name: &str, language: &str, gender| (name.to_string(), language.to_string(), gender);
+        let expected = |name: &str, language: &str, gender| {
+            (name.to_string(), language.to_string(), Some(gender))
+        };
 
         assert_eq!(
             describe("af_heart"),

@@ -81,6 +81,8 @@ With Kokoro, Parrot speaks English (US and UK), Spanish, French, Hindi, Italian,
 
 Pokka Mini speaks Arabic, Czech, English (US, UK, and Australia), French, German, Hindi, Italian, Japanese, Korean, Mandarin Chinese, Persian, Portuguese, Russian, Spanish, and Ukrainian, with 30 voices. Pokka adds Bengali, Cantonese, Dutch, Indonesian, Polish, Swedish, Thai, Turkish, Urdu, and Vietnamese, with one voice each.
 
+With a Pokka model, you can also make a voice from a recording of yours. Go to **Settings → General**, click **Create a voice**, and read a few sentences aloud. The recording and the voice stay on your computer, and both Pokka models can use the voice. Create a voice of another person only with their permission.
+
 <details>
 <summary>All Kokoro voices</summary>
 

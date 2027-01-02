@@ -7,6 +7,7 @@ mod audio;
 mod commands;
 mod input;
 mod managers;
+mod microphone;
 mod model_families;
 mod overlay;
 mod settings;
@@ -24,6 +25,7 @@ use env_filter::Builder as EnvFilterBuilder;
 use managers::history::HistoryManager;
 use managers::model::ModelManager;
 use managers::tts::TTSManager;
+use managers::voices::VoiceManager;
 #[cfg(unix)]
 use signal_hook::consts::SIGUSR2;
 #[cfg(unix)]
@@ -171,13 +173,21 @@ fn initialize_core_logic(
         }
         Err(e) => log::error!("Speech history is unavailable: {e:#}"),
     }
+    let voice_manager =
+        Arc::new(VoiceManager::new(app_handle).expect("Failed to initialize voice manager"));
     let speech_manager = Arc::new(
-        TTSManager::new(app_handle, model_manager.clone(), espeak_paths)
-            .expect("Failed to initialize speech manager"),
+        TTSManager::new(
+            app_handle,
+            model_manager.clone(),
+            voice_manager.clone(),
+            espeak_paths,
+        )
+        .expect("Failed to initialize speech manager"),
     );
 
     // Add managers to Tauri's managed state
     app_handle.manage(model_manager.clone());
+    app_handle.manage(voice_manager);
     app_handle.manage(speech_manager);
 
     // Installed models keep working while the files they lack download.
@@ -334,6 +344,13 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::history::delete_history_entry,
         commands::history::update_history_limit,
         commands::history::update_history_retention_period,
+        commands::voices::start_voice_recording,
+        commands::voices::stop_voice_recording,
+        commands::voices::wait_for_voice_recording,
+        commands::voices::discard_voice_recording,
+        commands::voices::preview_recorded_voice,
+        commands::voices::save_recorded_voice,
+        commands::voices::delete_voice,
     ])
 }
 

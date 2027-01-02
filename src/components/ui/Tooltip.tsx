@@ -8,6 +8,7 @@ interface TooltipCoords {
   left: number;
   arrowLeft: number;
   actualPosition: TooltipPosition;
+  container: HTMLElement;
 }
 
 interface TooltipProps {
@@ -72,7 +73,10 @@ export const Tooltip: React.FC<TooltipProps> = ({
       TOOLTIP_WIDTH - ARROW_MARGIN,
     );
 
-    setCoords({ top, left, arrowLeft, actualPosition });
+    // A modal dialog covers the rest of the page, so its tooltips go inside it.
+    const container = targetRef.current.closest("dialog") ?? document.body;
+
+    setCoords({ top, left, arrowLeft, actualPosition, container });
   }, [targetRef, position]);
 
   useEffect(() => {
@@ -109,6 +113,6 @@ export const Tooltip: React.FC<TooltipProps> = ({
         className={`absolute ${arrowClasses} transform -translate-x-1/2 w-0 h-0 border-l-[6px] border-r-[6px] border-t-[6px] border-l-transparent border-r-transparent border-t-mid-gray/80`}
       />
     </div>,
-    document.body,
+    coords?.container ?? document.body,
   );
 };

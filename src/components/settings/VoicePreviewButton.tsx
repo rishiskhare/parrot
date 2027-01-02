@@ -5,6 +5,8 @@ import { commands } from "@/bindings";
 
 interface VoicePreviewButtonProps {
   disabled?: boolean;
+  /** Plays the recorded voice, in this language, instead of the selected one. */
+  recordedLanguage?: string;
 }
 
 /**
@@ -13,6 +15,7 @@ interface VoicePreviewButtonProps {
  */
 export const VoicePreviewButton: React.FC<VoicePreviewButtonProps> = ({
   disabled = false,
+  recordedLanguage,
 }) => {
   const { t } = useTranslation();
   const [isPlaying, setIsPlaying] = useState(false);
@@ -34,7 +37,11 @@ export const VoicePreviewButton: React.FC<VoicePreviewButtonProps> = ({
       return;
     }
     try {
-      await commands.previewVoice();
+      if (recordedLanguage) {
+        await commands.previewRecordedVoice(recordedLanguage);
+      } else {
+        await commands.previewVoice();
+      }
       await commands.waitForVoicePreview();
     } finally {
       if (preview === latestPreview.current) setIsPlaying(false);

@@ -1,5 +1,5 @@
 use crate::model_families::{
-    self, choose_voice, primary_language, LoadContext, SpeechEngine, Voice,
+    self, choose_voice, primary_language, ClonedVoice, LoadContext, SpeechEngine, Voice,
 };
 use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, HostTrait};
@@ -18,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::managers::history::HistoryManager;
 use crate::managers::model::ModelManager;
 use crate::managers::playback::{join_text, Chunk, Playback, SentenceSkip};
+use crate::managers::voices::VoiceManager;
 use crate::overlay::{
     hide_speaking_overlay, show_overlay_caption, show_processing_overlay, show_speaking_overlay,
     OverlayCaption,
@@ -57,6 +58,7 @@ pub struct TTSManager {
     engine: SharedEngineSlot,
     app_handle: AppHandle,
     model_manager: Arc<ModelManager>,
+    voice_manager: Arc<VoiceManager>,
     is_loading: Arc<Mutex<bool>>,
     loading_condvar: Arc<Condvar>,
     generation: Arc<AtomicU64>,
@@ -82,8 +84,9 @@ enum Speech {
         /// Where to continue, if the read was restarted.
         resume: Option<Resume>,
     },
-    /// A phrase that shows how the selected voice sounds.
-    VoicePreview,
+    /// A phrase that shows how a voice sounds: this one, which isn't saved yet,
+    /// or else the selected one.
+    VoicePreview(Option<Arc<ClonedVoice>>),
 }
 
 /// A text that is already split, and the index of the chunk to start from. The
@@ -229,6 +232,7 @@ impl TTSManager {
     pub fn new(
         app_handle: &AppHandle,
         model_manager: Arc<ModelManager>,
+        voice_manager: Arc<VoiceManager>,
         espeak_paths: (Option<PathBuf>, Option<PathBuf>),
     ) -> Result<Self> {
         let engine: SharedEngineSlot = Arc::new(Mutex::new(EngineSlot::new()));
@@ -298,6 +302,7 @@ impl TTSManager {
             engine,
             app_handle: app_handle.clone(),
             model_manager,
+            voice_manager,
             is_loading,
             loading_condvar,
             generation,
@@ -502,15 +507,15 @@ impl TTSManager {
         self.start(speech, request_id);
     }
 
-    /// Speaks a phrase with the selected voice, instead of any speech in
-    /// progress. Does nothing more if other speech starts first.
-    pub fn preview_voice(&self) {
+    /// Speaks a phrase with `recorded`, or else with the selected voice, instead
+    /// of any speech in progress. Does nothing more if other speech starts first.
+    pub fn preview_voice(&self, recorded: Option<ClonedVoice>) {
         self.stop();
         let Some(request_id) = self.begin_request() else {
             return;
         };
         self.initiate_model_load();
-        let preview = self.start(Speech::VoicePreview, request_id);
+        let preview = self.start(Speech::VoicePreview(recorded.map(Arc::new)), request_id);
         *self.lock_voice_preview() = preview;
     }
 
@@ -535,7 +540,7 @@ impl TTSManager {
     pub fn stop_voice_preview(&self) -> bool {
         let preview = lock_read(&self.current_read)
             .as_ref()
-            .filter(|read| read.speech == Speech::VoicePreview)
+            .filter(|read| matches!(read.speech, Speech::VoicePreview(_)))
             .map(|read| read.request_id);
         preview.is_some_and(|request_id| self.stop_if_request_active(request_id))
     }
@@ -565,7 +570,7 @@ impl TTSManager {
             ));
         }
 
-        let voices = loaded_voices(&self.engine);
+        let voices = available_voices(&self.engine, &self.model_manager, &self.voice_manager);
 
         if voices.is_empty() {
             return Err(anyhow!("The speech model has no voices."));
@@ -661,6 +666,7 @@ impl TTSManager {
         let lifecycle_state = Arc::clone(&self.lifecycle_state);
         let app_handle = self.app_handle.clone();
         let model_manager = Arc::clone(&self.model_manager);
+        let voice_manager = Arc::clone(&self.voice_manager);
         let current_read = Arc::clone(&self.current_read);
         {
             // Checked under the lock, so a stale request can't replace the
@@ -730,17 +736,26 @@ impl TTSManager {
             } else {
                 Some(tts_settings.selected_language.clone())
             };
-            let available_voices = loaded_voices(&engine);
+            let voices = available_voices(&engine, &model_manager, &voice_manager);
             let saved_voice = tts_settings
                 .selected_voices
                 .get(&tts_settings.selected_model);
-            let Some(voice) = choose_voice(
-                &available_voices,
+            let Some(selected_voice) = choose_voice(
+                &voices,
                 saved_voice.map(String::as_str),
                 resolved_language.as_deref(),
             ) else {
                 fail("The speech model has no voices.");
                 return;
+            };
+            let (voice, cloned_voice) = match &speech {
+                Speech::VoicePreview(Some(recorded)) => {
+                    (recorded.describe(), Some(Arc::clone(recorded)))
+                }
+                _ => (
+                    selected_voice.clone(),
+                    voice_manager.find(&selected_voice.id),
+                ),
             };
 
             let language = primary_language(&voice.language);
@@ -758,7 +773,7 @@ impl TTSManager {
                     chunks: split_for_playback(&normalize_text_for_tts(text), &language, min_chars),
                     start: 0,
                 },
-                Speech::VoicePreview => Resume {
+                Speech::VoicePreview(_) => Resume {
                     chunks: split_for_playback(preview_phrase(&language), &language, min_chars),
                     start: 0,
                 },
@@ -849,7 +864,10 @@ impl TTSManager {
                 // engine, so a panic drops it instead of leaving it half-updated.
                 let synth_outcome = catch_engine_panic(|| {
                     let mut speech_engine = speech_engine;
-                    let result = speech_engine.synthesize(chunk, &voice.id, tts_speed);
+                    let result = match &cloned_voice {
+                        Some(cloned) => speech_engine.synthesize_cloned(chunk, cloned, tts_speed),
+                        None => speech_engine.synthesize(chunk, &voice.id, tts_speed),
+                    };
                     (speech_engine, result)
                 });
                 let synth_result = match synth_outcome {
@@ -1222,9 +1240,21 @@ fn engine_is_loaded<E>(slot: &Mutex<EngineSlot<E>>) -> bool {
     lock_slot(slot).is_loaded()
 }
 
-/// Voices of the loaded model, also while a request is synthesizing.
-fn loaded_voices<E>(slot: &Mutex<EngineSlot<E>>) -> Vec<Voice> {
-    lock_slot(slot).voices.clone()
+/// The loaded model's voices, and then the cloned ones that it can speak with.
+fn available_voices(
+    engine: &SharedEngineSlot,
+    models: &ModelManager,
+    cloned: &VoiceManager,
+) -> Vec<Voice> {
+    let (model_id, mut voices) = {
+        let slot = lock_slot(engine);
+        (slot.model_id.clone(), slot.voices.clone())
+    };
+    let model = model_id.and_then(|id| models.get_model_info(&id));
+    if let Some(model) = model.filter(|model| model.supports_voice_cloning) {
+        voices.extend(cloned.list(&model.supported_languages));
+    }
+    voices
 }
 
 /// Marks a new request as active and returns its ID, if no request is active.
@@ -1524,7 +1554,7 @@ const OVERLAY_TICK: Duration = Duration::from_millis(50);
 mod tests {
     use super::{
         caption_at, caption_pages, catch_engine_panic, claim_request, engine_is_loaded,
-        load_selected, loaded_voices, preview_phrase, request_is_active,
+        load_selected, lock_slot, preview_phrase, request_is_active,
         take_engine_for_active_request, CurrentRead, EnginePanicked, EngineSlot, LoadingGuard,
         Resume, Speech, TakeEngine, CAPTION_MAX_CHARS, FIRST_CHUNK_MAX_CHARS,
     };
@@ -1818,7 +1848,8 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
             id: "af_heart".to_string(),
             name: "Heart".to_string(),
             language: "en-US".to_string(),
-            gender: VoiceGender::Female,
+            gender: Some(VoiceGender::Female),
+            is_cloned: false,
         }
     }
 
@@ -1924,7 +1955,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
         let _in_use = slot.lock().unwrap().take().expect("engine should be free");
 
         assert!(engine_is_loaded(&slot));
-        assert_eq!(loaded_voices(&slot), vec![stand_in_voice()]);
+        assert_eq!(lock_slot(&slot).voices, vec![stand_in_voice()]);
     }
 
     #[test]
@@ -2248,7 +2279,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
     fn a_voice_preview_is_not_restarted() {
         let read = CurrentRead {
             request_id: 1,
-            speech: Speech::VoicePreview,
+            speech: Speech::VoicePreview(None),
             playback: None,
         };
         assert_eq!(read.rest(), None);

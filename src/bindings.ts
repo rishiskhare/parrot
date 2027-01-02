@@ -384,6 +384,67 @@ async updateHistoryRetentionPeriod(period: string) : Promise<Result<null, string
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Starts to record a voice for a model that can clone voices.
+ */
+async startVoiceRecording(modelId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_voice_recording", { modelId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ends the recording early and keeps it.
+ */
+async stopVoiceRecording() : Promise<void> {
+    await TAURI_INVOKE("stop_voice_recording");
+},
+/**
+ * Returns when the recording has become a voice, or why it can't.
+ */
+async waitForVoiceRecording() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("wait_for_voice_recording") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ends the recording and forgets it.
+ */
+async discardVoiceRecording() : Promise<void> {
+    await TAURI_INVOKE("discard_voice_recording");
+},
+/**
+ * Starts to speak a phrase with the recorded voice, like `preview_voice`.
+ */
+async previewRecordedVoice(language: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_recorded_voice", { language }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveRecordedVoice(name: string, language: string) : Promise<Result<Voice, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_recorded_voice", { name, language }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteVoice(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_voice", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -441,7 +502,7 @@ export type ModelInfo = { id: string; name: string; description: string;
 /**
  * Directory name under the models directory.
  */
-filename: string; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; engine_type: EngineType; naturalness_score: number; speed_score: number; is_recommended: boolean; supported_languages: string[]; 
+filename: string; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; engine_type: EngineType; naturalness_score: number; speed_score: number; is_recommended: boolean; supported_languages: string[]; supports_voice_cloning: boolean; 
 /**
  * The files that make up the model, each downloaded into the model directory.
  */
@@ -474,7 +535,15 @@ name: string;
 /**
  * BCP 47 tag of the language it speaks, e.g. "en-US".
  */
-language: string; gender: VoiceGender }
+language: string; 
+/**
+ * `None` for a cloned voice, whose gender Parrot doesn't know.
+ */
+gender: VoiceGender | null; 
+/**
+ * The user made it, and can delete it.
+ */
+is_cloned: boolean }
 export type VoiceGender = "Female" | "Male"
 
 /** tauri-specta globals **/

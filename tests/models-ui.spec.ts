@@ -41,6 +41,7 @@ const voice = (id: string, name: string, language: string, gender: string) => ({
   name,
   language,
   gender,
+  is_cloned: false,
 });
 
 async function openModels(page: Page) {

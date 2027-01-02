@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod history;
 pub mod models;
+pub mod voices;
 
 use crate::managers::history::HistoryManager;
 use crate::managers::playback::SentenceSkip;
@@ -208,7 +209,7 @@ pub fn skip_sentence(tts_manager: State<'_, Arc<TTSManager>>, skip: SentenceSkip
 pub fn preview_voice(tts_manager: State<'_, Arc<TTSManager>>) {
     // Not async, so that it runs on the main thread like `stop_voice_preview`.
     // An async command can start late, after the stop that should have ended it.
-    tts_manager.preview_voice();
+    tts_manager.preview_voice(None);
 }
 
 /// Returns when the latest voice preview ends.

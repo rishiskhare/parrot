@@ -72,8 +72,37 @@
         "description": "Select which voice to use. Auto follows the language setting.",
         "auto": "Auto (By Language)",
         "preview": "Preview voice",
-        "stopPreview": "Stop preview"
+        "stopPreview": "Stop preview",
+        "delete": "Delete voice",
+        "deleteConfirm": "Are you sure you want to delete {{name}}? This also deletes its recording."
       }
+    },
+    "createVoice": {
+      "open": "Create a voice",
+      "title": "Create a Voice",
+      "name": {
+        "title": "Voice Name",
+        "description": "How the voice appears in the voice list."
+      },
+      "language": {
+        "title": "Voice Language",
+        "description": "The language and accent that the voice speaks with."
+      },
+      "permission": {
+        "title": "This is my voice, or I have this person's permission.",
+        "description": "The recording and the voice stay on this device."
+      },
+      "readAloud": "Read this aloud, or say something else in the voice's language:",
+      "script": "Last spring, I walked along the river just after sunrise. The air was cool, and a few birds were already singing. Near the old bridge, a fisherman waved and asked me where I was going. I laughed and told him that I hadn't decided yet.",
+      "speech": "Recorded speech",
+      "speechSeconds": "{{seconds}} of {{max}} seconds",
+      "ready": "Find a quiet place, and speak as you want the voice to sound.",
+      "recording": "Recording. It stops by itself when there is enough speech.",
+      "processing": "Creating the voice…",
+      "recorded": "Your voice is ready. Play it to hear how it sounds.",
+      "record": "Record",
+      "stop": "Stop recording",
+      "recordAgain": "Record again"
     },
     "general": {
       "title": "General",
@@ -235,6 +264,8 @@
     "selectOption": "Select an option...",
     "reset": "Reset to default",
     "delete": "Delete",
+    "cancel": "Cancel",
+    "save": "Save",
     "open": "Open",
     "noOptionsFound": "No options found"
   },

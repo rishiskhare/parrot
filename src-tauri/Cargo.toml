@@ -61,7 +61,7 @@ hound = "3.5.1"
 log = "0.4.25"
 env_filter = "0.1.0"
 enigo = "0.6.1"
-rodio = { version = "0.22.1", default-features = false, features = ["playback"] }
+rodio = { version = "0.22.1", default-features = false, features = ["playback", "recording"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
 futures-util = "0.3"
 sha2 = "0.10.9"
@@ -87,6 +87,8 @@ ptts = { version = "=0.10.0", features = ["hf"] }
 xn = "=0.2.16"
 # Pokka engine (model_families/pokka). It isn't on crates.io. This is v1.2.0.
 pokka-core = { git = "https://github.com/bgub/pokka", rev = "0b9e0c77776c071e608eb56df92588c1d5aa7214" }
+# Converts a recording to the sample rate that Pokka clones voices from.
+rubato = "5.2.0"
 # 2.0 needs Tauri 2.13.
 tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 

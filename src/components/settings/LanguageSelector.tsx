@@ -4,7 +4,7 @@ import { SettingContainer } from "../ui/SettingContainer";
 import { Dropdown } from "../ui/Dropdown";
 import { ResetButton } from "../ui/ResetButton";
 import { useSettings } from "../../hooks/useSettings";
-import { languageName } from "../../lib/utils/languageName";
+import { findLanguage, languageName } from "../../lib/utils/languageName";
 
 interface LanguageSelectorProps {
   /** The current model's languages; "auto" is always offered. */
@@ -18,14 +18,8 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
   const { getSetting, updateSetting, resetSetting, isUpdating } = useSettings();
   const disabled = isUpdating("selected_language");
 
-  // All models share this setting, but each has its own language tags, such as
-  // "en" and "en-US". The backend matches them by their primary language too.
   const saved = getSetting("selected_language") || "auto";
-  const primary = (code: string) => code.split("-")[0].toLowerCase();
-  const offered =
-    supportedLanguages.find(
-      (code) => code.toLowerCase() === saved.toLowerCase(),
-    ) ?? supportedLanguages.find((code) => primary(code) === primary(saved));
+  const offered = findLanguage(supportedLanguages, saved);
 
   const options = [
     { value: "auto", label: t("settings.general.language.auto") },
