@@ -5,8 +5,10 @@
 //! in [`FAMILIES`], and add its catalog entry to the model manager. Download,
 //! playback, history, the voice picker and the Models UI work unchanged.
 
+pub mod japanese_reader;
 pub mod kokoro;
 pub mod phonon;
+pub mod pokka;
 mod time_stretch;
 
 use std::path::{Path, PathBuf};
@@ -93,10 +95,16 @@ pub trait ModelFamily: Sync {
     fn engine_type(&self) -> EngineType;
 
     fn load(&self, ctx: &LoadContext) -> Result<Box<dyn SpeechEngine>, String>;
+
+    /// The shortest text to synthesize on its own, for a model that reads
+    /// shorter text badly.
+    fn min_chunk_chars(&self) -> usize {
+        0
+    }
 }
 
 /// Registered families.
-pub static FAMILIES: &[&dyn ModelFamily] = &[&kokoro::Kokoro, &phonon::Phonon];
+pub static FAMILIES: &[&dyn ModelFamily] = &[&kokoro::Kokoro, &phonon::Phonon, &pokka::Pokka];
 
 pub fn family_for(engine_type: &EngineType) -> &'static dyn ModelFamily {
     *FAMILIES
@@ -111,7 +119,7 @@ mod tests {
 
     #[test]
     fn every_engine_type_has_a_family() {
-        for engine_type in [EngineType::Kokoro, EngineType::Phonon] {
+        for engine_type in [EngineType::Kokoro, EngineType::Phonon, EngineType::Pokka] {
             assert_eq!(family_for(&engine_type).engine_type(), engine_type);
         }
     }

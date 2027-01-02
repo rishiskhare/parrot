@@ -5,6 +5,7 @@
 use super::model::KokoroError;
 use super::phonemizer::{self, EspeakConfig};
 use super::{japanese, mandarin};
+use crate::model_families::japanese_reader::Reader;
 
 pub struct Language {
     /// The first letter of its voices' names, such as the "a" in "af_heart".
@@ -20,7 +21,7 @@ pub struct Language {
 /// What the languages need to read text, kept while the model is loaded.
 pub struct LanguageResources {
     pub espeak: EspeakConfig,
-    pub japanese: japanese::Reader,
+    pub japanese: Reader,
 }
 
 const LANGUAGES: &[Language] = &[
@@ -136,7 +137,7 @@ mod tests {
         };
         let resources = LanguageResources {
             espeak,
-            japanese: japanese::Reader::built_in(),
+            japanese: Reader::built_in(),
         };
         let vocab = hardcoded_vocab();
         for (language, (tag, text, expected)) in LANGUAGES.iter().zip(SAMPLES) {
@@ -155,7 +156,7 @@ mod tests {
         };
         let resources = LanguageResources {
             espeak,
-            japanese: japanese::Reader::built_in(),
+            japanese: Reader::built_in(),
         };
         for (voice, full_width, ascii) in [
             ("jf_alpha", "１，２３４円です。", "1,234円です。"),

@@ -11,6 +11,7 @@ use ort::value::TensorRef;
 
 use super::languages::{Language, LanguageResources};
 use super::voices::VoiceStore;
+use crate::model_families::japanese_reader::DictionaryError;
 
 /// Maximum number of phoneme tokens per chunk (before padding).
 pub const MAX_PHONEME_LEN: usize = 510;
@@ -39,16 +40,8 @@ pub enum KokoroError {
     EspeakNotFound,
     #[error("Phonemization failed: {0}")]
     PhonemizerFailed(String),
-    #[error(
-        "The Japanese dictionary hasn't downloaded yet. Try again in a minute. If it still \
-         fails, check your internet connection and restart Parrot."
-    )]
-    JapaneseDictionaryMissing,
-    #[error(
-        "The Japanese dictionary is damaged ({0}). Delete Kokoro in Settings → Models, then \
-         download it again."
-    )]
-    JapaneseDictionaryDamaged(String),
+    #[error(transparent)]
+    JapaneseDictionary(#[from] DictionaryError),
     #[error("Voice '{0}' isn't in the installed voice pack")]
     VoiceNotFound(String),
     #[error("Invalid config.json: {0}")]

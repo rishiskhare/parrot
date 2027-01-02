@@ -97,15 +97,15 @@ struct Resume {
 impl Resume {
     /// Splits the text from `start` again, so its first chunk is short and
     /// playback starts soon.
-    fn split_again(self, lang: &str) -> Self {
+    fn split_again(self, lang: &str, min_chars: usize) -> Self {
         let Self { mut chunks, start } = self;
         let rest = chunks.split_off(start);
         let starts_sentence = rest.first().is_some_and(|chunk| chunk.starts_sentence);
-        let mut rest = split_for_playback(&join_text(rest.iter()), lang);
+        let mut rest = sentences(&join_text(rest.iter()), lang);
         if let Some(first) = rest.first_mut() {
             first.starts_sentence = starts_sentence;
         }
-        chunks.append(&mut rest);
+        chunks.append(&mut split_sentences(rest, lang, min_chars));
         Self { chunks, start }
     }
 }
@@ -660,6 +660,7 @@ impl TTSManager {
         let active_request = Arc::clone(&self.active_request);
         let lifecycle_state = Arc::clone(&self.lifecycle_state);
         let app_handle = self.app_handle.clone();
+        let model_manager = Arc::clone(&self.model_manager);
         let current_read = Arc::clone(&self.current_read);
         {
             // Checked under the lock, so a stale request can't replace the
@@ -743,17 +744,22 @@ impl TTSManager {
             };
 
             let language = primary_language(&voice.language);
+            let min_chars = model_manager
+                .get_model_info(&tts_settings.selected_model)
+                .map_or(0, |model| {
+                    model_families::family_for(&model.engine_type).min_chunk_chars()
+                });
             let Resume { chunks, start } = match &speech {
                 Speech::Text {
                     resume: Some(resume),
                     ..
-                } => resume.clone().split_again(&language),
+                } => resume.clone().split_again(&language, min_chars),
                 Speech::Text { text, resume: None } => Resume {
-                    chunks: split_for_playback(&normalize_text_for_tts(text), &language),
+                    chunks: split_for_playback(&normalize_text_for_tts(text), &language, min_chars),
                     start: 0,
                 },
                 Speech::VoicePreview => Resume {
-                    chunks: split_for_playback(preview_phrase(&language), &language),
+                    chunks: split_for_playback(preview_phrase(&language), &language, min_chars),
                     start: 0,
                 },
             };
@@ -1073,12 +1079,28 @@ fn caption_at(chunk: &str, progress: f32) -> String {
 /// What a voice says in a preview, in its own language.
 fn preview_phrase(language: &str) -> &'static str {
     match language {
+        "ar" => "مرحباً! هذا صوتي، ويمكنني قراءة أي نص تحدده.",
+        "bn" => "হ্যালো! এটি আমার কণ্ঠস্বর, এবং আপনার নির্বাচিত যেকোনো লেখা আমি পড়তে পারি।",
+        "cs" => "Dobrý den! Toto je můj hlas a umím přečíst jakýkoli text, který vyberete.",
+        "de" => "Hallo! Das ist meine Stimme, und ich kann jeden Text vorlesen, den du auswählst.",
         "es" => "¡Hola! Esta es mi voz, y puedo leer cualquier texto que selecciones.",
+        "fa" => "سلام! این صدای من است و می‌توانم هر متنی را که انتخاب کنید بخوانم.",
         "fr" => "Bonjour ! Voici ma voix, et je peux lire tout texte que vous sélectionnez.",
         "hi" => "नमस्ते! यह मेरी आवाज़ है, और यह चुने हुए टेक्स्ट को पढ़ती है।",
+        "id" => "Halo! Ini suara saya, dan saya bisa membacakan teks apa pun yang Anda pilih.",
         "it" => "Ciao! Questa è la mia voce, e posso leggere qualsiasi testo selezionato.",
         "ja" => "こんにちは！これが私の声です。選択したテキストを読み上げます。",
+        "ko" => "안녕하세요! 이것은 제 목소리이고, 선택한 텍스트를 읽어 드립니다.",
+        "nl" => "Hallo! Dit is mijn stem, en ik kan elke tekst voorlezen die je selecteert.",
+        "pl" => "Cześć! To jest mój głos i mogę przeczytać każdy zaznaczony tekst.",
         "pt" => "Olá! Esta é a minha voz, e posso ler qualquer texto que você selecionar.",
+        "ru" => "Здравствуйте! Это мой голос, и я могу прочитать любой выделенный текст.",
+        "sv" => "Hej! Det här är min röst, och jag kan läsa upp all text som du markerar.",
+        "th" => "สวัสดี นี่คือเสียงของฉัน และฉันสามารถอ่านข้อความที่คุณเลือกได้",
+        "tr" => "Merhaba! Bu benim sesim ve seçtiğiniz her metni okuyabilirim.",
+        "uk" => "Вітаю! Це мій голос, і я можу прочитати будь-який виділений текст.",
+        "ur" => "سلام! یہ میری آواز ہے، اور یہ آپ کا منتخب کردہ متن پڑھتی ہے۔",
+        "vi" => "Xin chào! Đây là giọng của tôi, và tôi có thể đọc bất kỳ văn bản nào bạn chọn.",
         "zh" => "你好！这是我的声音。我可以朗读你选中的文字。",
         _ => "Hello! This is my voice, and I can read any text you select.",
     }
@@ -1365,19 +1387,73 @@ fn open_output_stream(app_handle: &AppHandle) -> std::result::Result<MixerDevice
 /// Longest first chunk. About 1 s of synthesis with Kokoro on an M1 Max.
 const FIRST_CHUNK_MAX_CHARS: usize = 80;
 
+/// The sentences of `text`, with the whitespace between them.
+fn sentences(text: &str, lang: &str) -> Vec<Chunk> {
+    let boundaries = sentencex::get_sentence_boundaries(lang, text);
+    let starts = boundaries.iter().map(|sentence| sentence.start_byte);
+    // Each one lasts until the next starts, because sentencex leaves out some
+    // paragraph breaks in a long text.
+    let ends = starts.clone().skip(1).chain([text.len()]);
+    starts
+        .zip(ends)
+        .map(|(start, end)| Chunk {
+            text: text[start..end].to_string(),
+            starts_sentence: true,
+        })
+        .collect()
+}
+
+fn is_shorter(text: &str, min_chars: usize) -> bool {
+    text.trim().chars().count() < min_chars
+}
+
+/// Joins each sentence shorter than `min_chars` to the next one, or to the one
+/// before it at the end of the text.
+fn join_short_sentences(sentences: Vec<Chunk>, min_chars: usize) -> Vec<Chunk> {
+    let append = |start: &mut Chunk, end: Chunk| {
+        // One space joins paragraphs too, because Pokka splits at line breaks.
+        if start.text.ends_with(char::is_whitespace) {
+            start.text.truncate(start.text.trim_end().len());
+            start.text.push(' ');
+        }
+        start.text.push_str(&end.text);
+        // So the skip buttons still reach a sentence joined to a part of another.
+        start.starts_sentence |= end.starts_sentence;
+    };
+    let mut joined: Vec<Chunk> = Vec::new();
+    for sentence in sentences {
+        match joined.last_mut() {
+            Some(last) if is_shorter(&last.text, min_chars) => append(last, sentence),
+            _ => joined.push(sentence),
+        }
+    }
+    if let Some(last) = joined.pop_if(|last| is_shorter(&last.text, min_chars)) {
+        match joined.last_mut() {
+            Some(previous) => append(previous, last),
+            None => joined.push(last),
+        }
+    }
+    joined
+}
+
 /// Splits text into sentences to synthesize one at a time, as kokoro.js does.
-/// A chunk may be at most as long as the text queued before it (or
-/// `FIRST_CHUNK_MAX_CHARS`), so playback never waits for synthesis while
-/// synthesis runs at least twice as fast as playback.
-fn split_for_playback(text: &str, lang: &str) -> Vec<Chunk> {
+/// Chunks have at least `min_chars` characters, unless the whole text is shorter.
+fn split_for_playback(text: &str, lang: &str, min_chars: usize) -> Vec<Chunk> {
+    split_sentences(sentences(text, lang), lang, min_chars)
+}
+
+/// Splits long sentences at their clauses. A chunk may be at most as long as the
+/// text queued before it (or `FIRST_CHUNK_MAX_CHARS`), so playback never waits
+/// for synthesis while synthesis runs at least twice as fast as playback.
+fn split_sentences(sentences: Vec<Chunk>, lang: &str, min_chars: usize) -> Vec<Chunk> {
     let mut chunks = Vec::new();
     let mut queued_chars = 0;
-    for sentence in sentencex::segment(lang, text) {
-        let mut rest = sentence.trim();
-        let mut starts_sentence = true;
+    for sentence in join_short_sentences(sentences, min_chars) {
+        let mut rest = sentence.text.trim();
+        let mut starts_sentence = sentence.starts_sentence;
         while !rest.is_empty() {
             let budget = queued_chars.max(FIRST_CHUNK_MAX_CHARS);
-            let end = clause_end(rest, budget).unwrap_or(rest.len());
+            let end = clause_end(rest, budget, lang, min_chars).unwrap_or(rest.len());
             let chunk = rest[..end].trim();
             queued_chars += chunk.chars().count();
             chunks.push(Chunk {
@@ -1394,14 +1470,22 @@ fn split_for_playback(text: &str, lang: &str) -> Vec<Chunk> {
 /// When `text` is longer than `budget` characters, returns the byte index just
 /// after its last clause boundary within `budget`, trying Kokoro's split points
 /// in order (`:;`, then `,—`), as kokoro's `waterfall_last` does. ASCII marks
-/// count only before a space, so "3,5" and "10:30" stay whole.
-fn clause_end(text: &str, budget: usize) -> Option<usize> {
+/// count only before a space, so "3,5" and "10:30" stay whole. Thai has no
+/// marks. It puts a space between its phrases and sentences. Both sides of the
+/// boundary have at least `min_chars` characters.
+fn clause_end(text: &str, budget: usize, lang: &str, min_chars: usize) -> Option<usize> {
     let limit = text.char_indices().nth(budget)?.0;
-    [":;：；", ",—，、"].into_iter().find_map(|marks| {
+    let marks: &[&str] = match lang {
+        "th" => &[" "],
+        _ => &[":;：；؛", ",—，、،"],
+    };
+    marks.iter().find_map(|marks| {
         text[..limit].char_indices().rev().find_map(|(i, ch)| {
             let end = i + ch.len_utf8();
             let boundary = marks.contains(ch)
-                && (!ch.is_ascii() || text[end..].starts_with(char::is_whitespace));
+                && (!ch.is_ascii_punctuation() || text[end..].starts_with(char::is_whitespace))
+                && !is_shorter(&text[..end], min_chars)
+                && !is_shorter(&text[end..], min_chars);
             boundary.then_some(end)
         })
     })
@@ -1445,16 +1529,20 @@ mod tests {
         Resume, Speech, TakeEngine, CAPTION_MAX_CHARS, FIRST_CHUNK_MAX_CHARS,
     };
     use crate::managers::playback::{Chunk, Playback, SentenceSkip};
-    use crate::model_families::{kokoro, Voice, VoiceGender};
+    use crate::model_families::{kokoro, pokka, Voice, VoiceGender};
     use std::num::NonZero;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
     use std::thread;
     use std::time::Duration;
 
-    /// The text of each chunk.
+    /// The text of each chunk, for a model that reads text of any length.
     fn split_for_playback(text: &str, lang: &str) -> Vec<String> {
-        super::split_for_playback(text, lang)
+        split_with_minimum(text, lang, 0)
+    }
+
+    fn split_with_minimum(text: &str, lang: &str, min_chars: usize) -> Vec<String> {
+        super::split_for_playback(text, lang, min_chars)
             .into_iter()
             .map(|chunk| chunk.text)
             .collect()
@@ -1468,6 +1556,53 @@ mod tests {
     fn speaks_one_sentence_per_chunk() {
         let chunks = split_for_playback("First sentence. Second sentence? Third!", "en");
         assert_eq!(chunks, ["First sentence.", "Second sentence?", "Third!"]);
+    }
+
+    #[test]
+    fn joins_sentences_shorter_than_the_models_minimum() {
+        let split = |text, language| split_with_minimum(text, language, 12);
+        assert_eq!(
+            split("Yes. I read it. It was a good book. Wow!", "en"),
+            ["Yes. I read it.", "It was a good book. Wow!"]
+        );
+        assert_eq!(
+            split("네.\n\n오늘 기분이 어떠세요?", "ko"),
+            ["네. 오늘 기분이 어떠세요?"]
+        );
+        assert_eq!(
+            split("早上好。你今天怎么样？", "zh"),
+            ["早上好。你今天怎么样？"]
+        );
+        assert_eq!(split("Yes.", "en"), ["Yes."]);
+    }
+
+    #[test]
+    fn a_short_paragraph_in_a_long_text_keeps_its_space() {
+        // sentencex drops the break between two parts of a text over 10 KB.
+        let paragraph = "This sentence fills the long text. ".repeat(290);
+        let text = format!("{}\n\nYes.\n\n{}", paragraph.trim(), paragraph.trim());
+        let chunks = split_with_minimum(&text, "en", 12);
+        assert!(chunks.contains(&"Yes. This sentence fills the long text.".to_string()));
+    }
+
+    #[test]
+    fn clauses_shorter_than_the_models_minimum_stay_in_their_sentence() {
+        for text in [
+            format!("However, {}ends here.", "word ".repeat(18)),
+            format!("{}is here, he said.", "word ".repeat(14)),
+        ] {
+            assert_eq!(split_for_playback(&text, "en").len(), 2, "{text}");
+            assert_eq!(split_with_minimum(&text, "en", 12), [text.as_str()]);
+        }
+        // An earlier boundary is used if the last one leaves too little.
+        let text = format!(
+            "A first clause of the text, {}here, he said.",
+            "word ".repeat(9)
+        );
+        assert_eq!(
+            split_with_minimum(&text, "en", 12)[0],
+            "A first clause of the text,"
+        );
     }
 
     #[test]
@@ -1495,6 +1630,48 @@ mod tests {
             split_for_playback("सरकार ने घोषणा की। यह अच्छा है।", "hi").len(),
             2
         );
+    }
+
+    #[test]
+    fn splits_sentences_of_other_scripts() {
+        for (language, text) in [
+            ("ar", "كيف حالك اليوم؟ صباح الخير يا صديقي."),
+            ("fa", "امروز حال شما چطور است؟ صبح بخیر دوست من."),
+            ("ur", "صبح بخیر میرے دوست۔ آج آپ کیسے ہیں؟"),
+            ("bn", "সুপ্রভাত আমার বন্ধু। আজ আপনি কেমন আছেন?"),
+            (
+                "ja",
+                "今日はとても天気がいいですね。公園まで散歩に行きませんか？",
+            ),
+            (
+                "ko",
+                "오늘은 날씨가 정말 좋습니다. 공원으로 산책하러 가실래요?",
+            ),
+            ("uk", "Доброго ранку, друже. Як у тебе справи?"),
+        ] {
+            assert_eq!(split_for_playback(text, language).len(), 2, "{language}");
+        }
+    }
+
+    #[test]
+    fn splits_long_arabic_script_sentences_at_their_clauses() {
+        let text = format!(
+            "{}، {}",
+            "كلمة ".repeat(12).trim(),
+            "كلمة ".repeat(12).trim()
+        );
+        assert_eq!(split_for_playback(&text, "ar").len(), 2);
+    }
+
+    #[test]
+    fn splits_long_thai_text_at_its_spaces() {
+        let phrase = "ยามเช้าอากาศเย็นสบาย";
+        let text = [phrase; 20].join(" ");
+        let chunks = split_for_playback(&text, "th");
+        assert!(chunks.len() > 1);
+        assert!(chunks[0].chars().count() <= FIRST_CHUNK_MAX_CHARS);
+        assert_eq!(chunks.join(" "), text);
+        assert!(chunks.iter().all(|chunk| chunk.ends_with(phrase)));
     }
 
     #[test]
@@ -2081,7 +2258,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
     fn a_restart_splits_the_rest_again_and_keeps_its_sentences() {
         let clause = "this clause has some words, and so does this one, ".repeat(4);
         let text = format!("Hi. Well, {clause}the end. Bye.");
-        let chunks = super::split_for_playback(&text, "en");
+        let chunks = super::split_for_playback(&text, "en", 0);
         let start = 2;
         assert!(!chunks[start].starts_sentence, "{chunks:?}");
 
@@ -2089,7 +2266,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
             chunks: chunks.clone(),
             start,
         }
-        .split_again("en");
+        .split_again("en", 0);
 
         assert_eq!(resumed.start, start);
         assert_eq!(resumed.chunks[..start], chunks[..start]);
@@ -2108,6 +2285,29 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
     }
 
     #[test]
+    fn a_sentence_joined_to_the_end_of_another_can_still_be_skipped_to() {
+        let chunk = |text: &str, starts_sentence| Chunk {
+            text: text.to_string(),
+            starts_sentence,
+        };
+        let first = chunk("This sentence was split,", true);
+        // The user switches to a model with a minimum during "he said."
+        let resumed = Resume {
+            chunks: vec![
+                first.clone(),
+                chunk("he said.", false),
+                chunk("Goodbye to everyone.", true),
+            ],
+            start: 1,
+        }
+        .split_again("en", 12);
+        assert_eq!(
+            resumed.chunks,
+            [first, chunk("he said. Goodbye to everyone.", true)]
+        );
+    }
+
+    #[test]
     fn captions_follow_the_progress_through_a_chunk() {
         let numbers: Vec<String> = (100..170).map(|n| n.to_string()).collect();
         let text = numbers.join(" ");
@@ -2122,9 +2322,11 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
 
     #[test]
     fn previews_speak_the_language_of_each_voice() {
+        let pokka_voices = pokka::VOICES.iter().chain(pokka::FULL_MODEL_VOICES);
         let languages: std::collections::HashSet<String> = kokoro::supported_languages()
-            .iter()
-            .map(|tag| crate::model_families::primary_language(tag))
+            .into_iter()
+            .chain(pokka_voices.map(|voice| voice.language.to_string()))
+            .map(|tag| crate::model_families::primary_language(&tag))
             .collect();
         for language in &languages {
             let is_english = preview_phrase(language) == preview_phrase("en");

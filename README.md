@@ -24,7 +24,11 @@ AI voice inference, running on your computer.
 
 To change the shortcut, go to **Settings → General**. There you can also turn on a pause/resume shortcut: `Option+P` on macOS, `Alt+P` on Windows and Linux.
 
-Parrot uses [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~200 MB open-weight model. You can also download [Phonon-31M](https://huggingface.co/gradium/phonon-31m-en), a ~70 MB English-only model, on the **Models** page.
+Parrot uses [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~200 MB open-weight model. On the **Models** page, you can also download:
+
+- [Phonon-31M](https://huggingface.co/gradium/phonon-31m-en), a ~70 MB English-only model.
+- [Pokka Mini](https://huggingface.co/bgub/pokka), a ~170 MB model that speaks 15 languages.
+- [Pokka](https://huggingface.co/bgub/pokka), a ~490 MB model that speaks 25 languages but works more slowly.
 
 ## Install
 
@@ -75,8 +79,10 @@ Don't bind `pkill -USR1`. WebKitGTK, the web engine inside Parrot, uses that sig
 
 With Kokoro, Parrot speaks English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese, and Mandarin Chinese, with 53 voices. Phonon speaks English with four voices: Harper and Easton (US), and Pippa and Hugh (UK). Parrot picks a voice that matches your system language. To choose a different language or voice, go to **Settings → General**.
 
+Pokka Mini speaks Arabic, Czech, English (US, UK, and Australia), French, German, Hindi, Italian, Japanese, Korean, Mandarin Chinese, Persian, Portuguese, Russian, Spanish, and Ukrainian, with 30 voices. Pokka adds Bengali, Cantonese, Dutch, Indonesian, Polish, Swedish, Thai, Turkish, Urdu, and Vietnamese, with one voice each.
+
 <details>
-<summary>All voices</summary>
+<summary>All Kokoro voices</summary>
 
 | Language               | Female voices                                                              | Male voices                                                |
 | ---------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------- |
@@ -133,4 +139,4 @@ sudo pacman -S base-devel alsa-lib pkgconf openssl \
 
 ## Credits and license
 
-Parrot is a fork of [Handy](https://github.com/cjpais/Handy) by [CJ Pais](https://github.com/cjpais) (© 2025 CJ Pais). Speech synthesis uses [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) and [Phonon-31M](https://huggingface.co/gradium/phonon-31m-en) by [Gradium](https://huggingface.co/gradium), whose model and voices are released under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). Parrot and Handy are both released under the [MIT License](LICENSE).
+Parrot is a fork of [Handy](https://github.com/cjpais/Handy) by [CJ Pais](https://github.com/cjpais) (© 2025 CJ Pais). Speech synthesis uses [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) and [Phonon-31M](https://huggingface.co/gradium/phonon-31m-en) by [Gradium](https://huggingface.co/gradium), whose model and voices are released under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). It also uses [Pokka](https://github.com/bgub/pokka), which has the same license. Pokka includes [Mimi](https://huggingface.co/kyutai/mimi) by Kyutai, released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its [voice list](https://huggingface.co/bgub/pokka/blob/1d01f1defb43f71f35869675f0dd00be3a366ed1/pokka-q8/voices/ATTRIBUTION.md) credits the recordings behind each voice. Parrot and Handy are both released under the [MIT License](LICENSE).

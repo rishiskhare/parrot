@@ -83,6 +83,7 @@ test("settings: every page opens", async () => {
   const { text: models } = await open("models");
   expect(models).toContain("Kokoro-82M");
   expect(models).toContain("Phonon-31M");
+  expect(models).toContain("Pokka Mini");
   const { settings: advanced } = await open("advanced");
   expect(Object.keys(advanced)).toContain("Show Overlay");
   const { text: history } = await open("history");
@@ -227,6 +228,14 @@ test("overlay: the speed menu changes a read", async () => {
 test("overlay: the model menu changes a read", async () => {
   await changeDuringRead("model", "Phonon-31M");
   expect(await modelLoaded(currentSession())).toBe("phonon");
+  await changeDuringRead("model", "Pokka Mini");
+  expect(await modelLoaded(currentSession())).toBe("pokka-mini");
+  // Pokka reads a very short sentence badly, so it gets the next one too.
+  const shortStart =
+    "Yes. This sentence is long enough to pause in the middle.";
+  await read(shortStart);
+  expect((await control("pause", false)).overlay.text).toBe(shortStart);
+  await control("stop", false);
   await changeDuringRead("model", "Kokoro-82M");
   expect(await modelLoaded(currentSession())).toBe("kokoro");
 });

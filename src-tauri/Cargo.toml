@@ -11,8 +11,8 @@ default-run = "parrot"
 [profile.dev]
 incremental = true # Compile your binary in smaller steps.
 
-# Phonon's speech engine and the crates it calls are Rust code. With
-# optimizations off, or with debug assertions and overflow checks on, they
+# Phonon's and Pokka's speech engines and the crates they call are Rust code.
+# With optimizations off, or with debug assertions and overflow checks on, they
 # speak too slowly to use, so debug builds compile every dependency as a
 # release build would. Parrot's own code keeps its debug settings, so it
 # still builds quickly and catches its own bugs.
@@ -72,7 +72,7 @@ ort = "2.0.0-rc.15"
 ndarray = "0.17"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 wsola = "0.3"
-# Must match the Japanese dictionary in model_families/kokoro/japanese.rs.
+# Must match the Japanese dictionary in model_families/japanese_reader.rs.
 jpreprocess = { version = "=0.17.0", default-features = false, features = ["tokenizer"] }
 lindera-dictionary = { version = "~7.0.0", default-features = false }
 flate2 = "1"
@@ -85,6 +85,8 @@ tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
 tauri-plugin-dialog = "2.8.4"
 ptts = { version = "=0.10.0", features = ["hf"] }
 xn = "=0.2.16"
+# Pokka engine (model_families/pokka). It isn't on crates.io. This is v1.2.0.
+pokka-core = { git = "https://github.com/bgub/pokka", rev = "0b9e0c77776c071e608eb56df92588c1d5aa7214" }
 # 2.0 needs Tauri 2.13.
 tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 
