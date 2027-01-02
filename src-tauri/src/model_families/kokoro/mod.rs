@@ -17,7 +17,6 @@ mod voices;
 use super::{LoadContext, ModelFamily, SpeechEngine};
 use crate::managers::model::EngineType;
 use engine::KokoroEngine;
-pub use japanese::DICTIONARY as JAPANESE_DICTIONARY;
 pub use languages::supported_languages;
 use phonemizer::EspeakConfig;
 

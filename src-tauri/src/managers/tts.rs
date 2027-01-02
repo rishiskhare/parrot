@@ -1073,12 +1073,28 @@ fn caption_at(chunk: &str, progress: f32) -> String {
 /// What a voice says in a preview, in its own language.
 fn preview_phrase(language: &str) -> &'static str {
     match language {
+        "ar" => "مرحباً! هذا صوتي، ويمكنني قراءة أي نص تحدده.",
+        "bn" => "হ্যালো! এটি আমার কণ্ঠস্বর, এবং আপনার নির্বাচিত যেকোনো লেখা আমি পড়তে পারি।",
+        "cs" => "Dobrý den! Toto je můj hlas a umím přečíst jakýkoli text, který vyberete.",
+        "de" => "Hallo! Das ist meine Stimme, und ich kann jeden Text vorlesen, den du auswählst.",
         "es" => "¡Hola! Esta es mi voz, y puedo leer cualquier texto que selecciones.",
+        "fa" => "سلام! این صدای من است و می‌توانم هر متنی را که انتخاب کنید بخوانم.",
         "fr" => "Bonjour ! Voici ma voix, et je peux lire tout texte que vous sélectionnez.",
         "hi" => "नमस्ते! यह मेरी आवाज़ है, और यह चुने हुए टेक्स्ट को पढ़ती है।",
+        "id" => "Halo! Ini suara saya, dan saya bisa membacakan teks apa pun yang Anda pilih.",
         "it" => "Ciao! Questa è la mia voce, e posso leggere qualsiasi testo selezionato.",
         "ja" => "こんにちは！これが私の声です。選択したテキストを読み上げます。",
+        "ko" => "안녕하세요! 이것은 제 목소리이고, 선택한 텍스트를 읽어 드립니다.",
+        "nl" => "Hallo! Dit is mijn stem, en ik kan elke tekst voorlezen die je selecteert.",
+        "pl" => "Cześć! To jest mój głos i mogę przeczytać każdy zaznaczony tekst.",
         "pt" => "Olá! Esta é a minha voz, e posso ler qualquer texto que você selecionar.",
+        "ru" => "Здравствуйте! Это мой голос, и я могу прочитать любой выделенный текст.",
+        "sv" => "Hej! Det här är min röst, och jag kan läsa upp all text som du markerar.",
+        "th" => "สวัสดี นี่คือเสียงของฉัน และฉันสามารถอ่านข้อความที่คุณเลือกได้",
+        "tr" => "Merhaba! Bu benim sesim ve seçtiğiniz her metni okuyabilirim.",
+        "uk" => "Вітаю! Це мій голос, і я можу прочитати будь-який виділений текст.",
+        "ur" => "سلام! یہ میری آواز ہے، اور یہ آپ کا منتخب کردہ متن پڑھتی ہے۔",
+        "vi" => "Xin chào! Đây là giọng của tôi, và tôi có thể đọc bất kỳ văn bản nào bạn chọn.",
         "zh" => "你好！这是我的声音。我可以朗读你选中的文字。",
         _ => "Hello! This is my voice, and I can read any text you select.",
     }
@@ -1480,7 +1496,7 @@ mod tests {
         Resume, Speech, TakeEngine, CAPTION_MAX_CHARS, FIRST_CHUNK_MAX_CHARS,
     };
     use crate::managers::playback::{Chunk, Playback, SentenceSkip};
-    use crate::model_families::{kokoro, Voice, VoiceGender};
+    use crate::model_families::{kokoro, pokka, Voice, VoiceGender};
     use std::num::NonZero;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
@@ -2223,9 +2239,11 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
 
     #[test]
     fn previews_speak_the_language_of_each_voice() {
+        let pokka_voices = pokka::VOICES.iter().chain(pokka::FULL_MODEL_VOICES);
         let languages: std::collections::HashSet<String> = kokoro::supported_languages()
-            .iter()
-            .map(|tag| crate::model_families::primary_language(tag))
+            .into_iter()
+            .chain(pokka_voices.map(|voice| voice.language.to_string()))
+            .map(|tag| crate::model_families::primary_language(&tag))
             .collect();
         for language in &languages {
             let is_english = preview_phrase(language) == preview_phrase("en");

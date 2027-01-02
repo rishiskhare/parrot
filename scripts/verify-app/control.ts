@@ -25,7 +25,8 @@ To run the checks in app.spec.ts instead: bun run verify:app
 
 Usage: bun scripts/verify-app/control.ts <command>
 
-  launch [--model kokoro|phonon]  Build the test copy, start it with fresh data, wait until it can read
+  launch [--model <id>]           Build the test copy, start it with fresh data, wait until it can read.
+                                  Models: kokoro (default), phonon, pokka-mini
   doctor                          Check that the running copy is the current build and can be driven
   restart                         Quit the copy and start it again with the same data
   cleanup                         Quit the copy and delete its data. Keeps the evidence
@@ -90,7 +91,7 @@ export const CAN_DRAG = desktop.overlay !== null;
 const PORT = 4477;
 
 /** The models the checks use. Each one's ID is also its folder name. */
-export const MODELS = ["kokoro", "phonon"];
+export const MODELS = ["kokoro", "phonon", "pokka-mini"];
 const PAGES = ["general", "models", "advanced", "history", "about"];
 
 /** Written to the app's log at each start, so `doctor` reads only the last run. */

@@ -1,10 +1,10 @@
 use std::path::Path;
 
-use super::japanese;
 use super::languages::LanguageResources;
 use super::model::{KokoroError, KokoroModel, SAMPLE_RATE};
 use super::phonemizer::EspeakConfig;
 use super::voices::describe_voices;
+use crate::model_families::japanese_reader::Reader;
 use crate::model_families::time_stretch::time_stretch;
 use crate::model_families::{SpeechEngine, SynthesisResult, Voice};
 
@@ -20,7 +20,7 @@ impl KokoroEngine {
             model: KokoroModel::load(model_dir)?,
             resources: LanguageResources {
                 espeak,
-                japanese: japanese::Reader::new(model_dir),
+                japanese: Reader::new(model_dir),
             },
         })
     }

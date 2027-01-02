@@ -1,4 +1,5 @@
-use crate::model_families::kokoro;
+use crate::model_families::pokka::{self, PokkaVoice};
+use crate::model_families::{japanese_reader, kokoro};
 use crate::settings::{get_settings, write_settings};
 use anyhow::Result;
 use futures_util::StreamExt;
@@ -19,6 +20,7 @@ use tauri::{AppHandle, Emitter, Manager};
 pub enum EngineType {
     Kokoro,
     Phonon,
+    Pokka,
 }
 
 /// A single file that must be downloaded as part of a multi-file model.
@@ -26,7 +28,7 @@ pub enum EngineType {
 pub struct ModelComponent {
     /// Download URL for this file.
     pub url: String,
-    /// Filename within the model directory once downloaded.
+    /// Path within the model directory once downloaded, with "/" between folders.
     pub filename: String,
     /// Approximate file size in MB (used for progress display).
     pub size_mb: u64,
@@ -191,7 +193,6 @@ impl ModelManager {
         let model_dir = self.models_dir.join(&model_info.filename);
         // Single cancellation flag shared across all component downloads
         let (download, cancel_flag) = self.begin_download(model_id)?;
-        fs::create_dir_all(&model_dir)?;
 
         // Estimate total bytes from declared sizes; used for progress display.
         let total_size_estimate: u64 = model_info
@@ -368,7 +369,34 @@ impl Drop for DownloadSlot<'_> {
 /// Every model Parrot offers, in the order the app lists them. The first
 /// downloaded one is used when the selected model isn't available.
 fn model_catalog() -> Vec<ModelInfo> {
-    vec![kokoro_model(), phonon_model()]
+    vec![
+        kokoro_model(),
+        phonon_model(),
+        pokka_model(),
+        pokka_mini_model(),
+    ]
+}
+
+/// A file that a model can't work without.
+fn required_file(url: String, filename: &str, size_mb: u64, sha256: &str) -> ModelComponent {
+    ModelComponent {
+        url,
+        filename: filename.to_string(),
+        size_mb,
+        sha256: Some(sha256.to_string()),
+        replaces: Vec::new(),
+        optional: false,
+    }
+}
+
+/// jpreprocess's Japanese dictionary.
+fn japanese_dictionary() -> ModelComponent {
+    required_file(
+        "https://github.com/jpreprocess/jpreprocess/releases/download/v0.17.0/naist-jdic-jpreprocess.tar.gz".to_string(),
+        japanese_reader::DICTIONARY,
+        16,
+        "d4eeca55d17830325c8d837f12dd003c60d9ccc2ed89dabbbe6fb02c1e275a74",
+    )
 }
 
 /// gradium/phonon-31m-en at a pinned revision.
@@ -381,13 +409,8 @@ const PHONON_VOICES_URL: &str = "https://huggingface.co/gradium/phonon-voices/re
 fn phonon_model() -> ModelInfo {
     use crate::model_families::phonon;
 
-    let model_file = |path: &str, size_mb, sha256: &str| ModelComponent {
-        url: format!("{PHONON_MODEL_URL}/{path}"),
-        filename: path.to_string(),
-        size_mb,
-        sha256: Some(sha256.to_string()),
-        replaces: Vec::new(),
-        optional: false,
+    let model_file = |path: &str, size_mb, sha256: &str| {
+        required_file(format!("{PHONON_MODEL_URL}/{path}"), path, size_mb, sha256)
     };
     let mut components = vec![
         model_file(
@@ -406,13 +429,9 @@ fn phonon_model() -> ModelInfo {
             "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936",
         ),
     ];
-    components.extend(phonon::VOICES.iter().map(|voice| ModelComponent {
-        url: format!("{PHONON_VOICES_URL}/{}.safetensors", voice.hub_id),
-        filename: voice.filename(),
-        size_mb: 1,
-        sha256: Some(voice.sha256.to_string()),
-        replaces: Vec::new(),
-        optional: false,
+    components.extend(phonon::VOICES.iter().map(|voice| {
+        let url = format!("{PHONON_VOICES_URL}/{}.safetensors", voice.hub_id);
+        required_file(url, &voice.filename(), 1, voice.sha256)
     }));
 
     ModelInfo {
@@ -429,6 +448,136 @@ fn phonon_model() -> ModelInfo {
         speed_score: 0.90,
         is_recommended: false,
         supported_languages: vec!["en".to_string()],
+        components,
+    }
+}
+
+/// bgub/pokka at a pinned revision.
+const POKKA_URL: &str =
+    "https://huggingface.co/bgub/pokka/resolve/1d01f1defb43f71f35869675f0dd00be3a366ed1";
+
+/// The files of a Pokka model: those in `folder` of bgub/pokka, and the Japanese
+/// dictionary.
+fn pokka_components(
+    folder: &str,
+    weights: (u64, &str),
+    config_sha256: &str,
+    voices: &[&PokkaVoice],
+) -> Vec<ModelComponent> {
+    let file = |path: &str, size_mb, sha256: &str| {
+        required_file(
+            format!("{POKKA_URL}/{folder}/{path}"),
+            path,
+            size_mb,
+            sha256,
+        )
+    };
+    let (weights_size_mb, weights_sha256) = weights;
+    let mut components = vec![
+        file("model.safetensors", weights_size_mb, weights_sha256),
+        file("config.json", 0, config_sha256),
+        file(
+            "tokenizer-v5.json",
+            1,
+            "631b948cc618319785a833f1d210b2d4c4278e7a2690cc0d559578e771036b46",
+        ),
+        file(
+            "assets/en_gb.json.gz",
+            1,
+            "d428710d59953a0025471750112ba8c60f2e9c355d6127cc3341d49097242a55",
+        ),
+        file(
+            "assets/en_pos.bin.gz",
+            1,
+            "bc01b62dbef62ebc5620f0b43671598dd4b2543bba663fc7e4ff4c46a21f5327",
+        ),
+        file(
+            "assets/en_us.json.gz",
+            1,
+            "321b89f9cb51f374bee52c06d29a12af8bace6319266568d37c61185163f99b0",
+        ),
+        file(
+            "assets/fr_ipa.json.gz",
+            1,
+            "48d90776a0cbcf27e947a4a48f24c73117ae3a2aba37d53ea1568740a9e3dae9",
+        ),
+        file(
+            "assets/ru_stress.json.gz",
+            2,
+            "c90d5eb5144d828b1ba92b423ead39d18c765eef3060e3345f5afb5688539901",
+        ),
+        file(
+            "assets/zh_phrases.json.gz",
+            2,
+            "b96fcd897a3e9c58260b51afbac017f6c9994fb1e1851205fc45f6a199a97837",
+        ),
+        japanese_dictionary(),
+    ];
+    components.extend(
+        voices
+            .iter()
+            .map(|voice| file(&voice.filename(), 0, voice.sha256)),
+    );
+    components
+}
+
+fn pokka_model() -> ModelInfo {
+    let voices: Vec<&PokkaVoice> = pokka::VOICES
+        .iter()
+        .chain(pokka::FULL_MODEL_VOICES)
+        .collect();
+    let components = pokka_components(
+        "pokka-q8",
+        (
+            464,
+            "6283fb01fecf1e36088b493928cdfebee317fa2e717dec37798f9823c4264e90",
+        ),
+        "183e9f4f1f28b9685738e921cbb7b7d7678fb9758fb85e503b3e94f42cc7807d",
+        &voices,
+    );
+    ModelInfo {
+        id: "pokka".to_string(),
+        name: "Pokka".to_string(),
+        description: "Supports 25 languages".to_string(),
+        filename: "pokka".to_string(),
+        size_mb: components.iter().map(|c| c.size_mb).sum(),
+        is_downloaded: false,
+        is_downloading: false,
+        partial_size: 0,
+        engine_type: EngineType::Pokka,
+        naturalness_score: 0.75,
+        speed_score: 0.60,
+        is_recommended: false,
+        supported_languages: pokka::languages(&voices),
+        components,
+    }
+}
+
+fn pokka_mini_model() -> ModelInfo {
+    let voices: Vec<&PokkaVoice> = pokka::VOICES.iter().collect();
+    let components = pokka_components(
+        "pokka-mini-q8",
+        (
+            144,
+            "67bc4bab4f51d418e4252bb4cdacfe4f68e52df6de38977519cc12731d7d869c",
+        ),
+        "315296e750449ce832c087687698a7d61ffd7b29407d9e45d9b91c1812931cdf",
+        &voices,
+    );
+    ModelInfo {
+        id: "pokka-mini".to_string(),
+        name: "Pokka Mini".to_string(),
+        description: "Fast and supports 15 languages".to_string(),
+        filename: "pokka-mini".to_string(),
+        size_mb: components.iter().map(|c| c.size_mb).sum(),
+        is_downloaded: false,
+        is_downloading: false,
+        partial_size: 0,
+        engine_type: EngineType::Pokka,
+        naturalness_score: 0.70,
+        speed_score: 0.90,
+        is_recommended: false,
+        supported_languages: pokka::languages(&voices),
         components,
     }
 }
@@ -481,14 +630,8 @@ fn kokoro_model() -> ModelInfo {
                 optional: false,
             },
             ModelComponent {
-                url: "https://github.com/jpreprocess/jpreprocess/releases/download/v0.17.0/naist-jdic-jpreprocess.tar.gz".to_string(),
-                filename: kokoro::JAPANESE_DICTIONARY.to_string(),
-                size_mb: 16,
-                sha256: Some(
-                    "d4eeca55d17830325c8d837f12dd003c60d9ccc2ed89dabbbe6fb02c1e275a74".to_string(),
-                ),
-                replaces: Vec::new(),
                 optional: true,
+                ..japanese_dictionary()
             },
         ],
     }
@@ -638,6 +781,9 @@ async fn download_component(
         );
         0
     };
+    if let Some(folder) = partial_path.parent() {
+        fs::create_dir_all(folder)?;
+    }
 
     let mut request = client.get(&component.url);
     if resume_from > 0 {
@@ -796,6 +942,37 @@ mod catalog_tests {
             assert!(files.contains(&voice.filename()), "{}", voice.id);
         }
     }
+
+    /// Pokka skips a missing dictionary without an error, then misreads words,
+    /// so the model must not count as installed without each of these files.
+    #[test]
+    fn pokka_requires_every_dictionary_and_voice() {
+        for (model, languages, voices) in [(pokka_model(), 27, 40), (pokka_mini_model(), 17, 30)] {
+            assert_eq!(model.supported_languages.len(), languages);
+            let required: Vec<_> = model
+                .components
+                .iter()
+                .filter(|c| !c.optional)
+                .map(|c| c.filename.as_str())
+                .collect();
+            for file in [
+                "model.safetensors",
+                "config.json",
+                "tokenizer-v5.json",
+                "assets/en_gb.json.gz",
+                "assets/en_pos.bin.gz",
+                "assets/en_us.json.gz",
+                "assets/fr_ipa.json.gz",
+                "assets/ru_stress.json.gz",
+                "assets/zh_phrases.json.gz",
+                japanese_reader::DICTIONARY,
+            ] {
+                assert!(required.contains(&file), "{file}");
+            }
+            let presets = required.iter().filter(|f| f.starts_with("voices/presets/"));
+            assert_eq!(presets.count(), voices);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -862,9 +1039,15 @@ mod download_tests {
             replaces: Vec::new(),
             optional,
         };
-        let components = [component("optional", true), component("required", false)];
-        let dir = std::env::temp_dir().join(format!("parrot-no-{refused}-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let components = [
+            component("optional", true),
+            component("folder/required", false),
+        ];
+        let dir = std::env::temp_dir().join(format!(
+            "parrot-no-{}-{}",
+            refused.replace('/', "-"),
+            std::process::id()
+        ));
         let cancel = AtomicBool::new(false);
         let size =
             tauri::async_runtime::block_on(download_components(&dir, &components, &cancel, |_| {}));
@@ -880,7 +1063,7 @@ mod download_tests {
 
     #[test]
     fn a_model_does_not_install_without_a_required_file() {
-        assert_eq!(install_without("required"), (None, false));
+        assert_eq!(install_without("folder/required"), (None, false));
     }
 }
 
@@ -968,7 +1151,7 @@ mod file_tests {
     fn kokoro_works_while_the_japanese_dictionary_is_missing() {
         let mut files = vec!["kokoro-v1.0.uint8.onnx", "voices-v1.0.bin"];
         assert_eq!(kokoro_with("no-dictionary", &files), (true, true));
-        files.push(kokoro::JAPANESE_DICTIONARY);
+        files.push(japanese_reader::DICTIONARY);
         assert_eq!(kokoro_with("all-files", &files), (true, false));
     }
 
@@ -986,7 +1169,7 @@ mod file_tests {
         let files = [
             "kokoro-quant-convinteger.onnx",
             "voices-v1.0.bin",
-            kokoro::JAPANESE_DICTIONARY,
+            japanese_reader::DICTIONARY,
         ];
         assert_eq!(kokoro_with("older-file", &files), (true, true));
     }

@@ -32,5 +32,6 @@ allow = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# tauri-nspanel (macOS overlay panel) is only published on GitHub.
-allow-git = ["https://github.com/ahkohd/tauri-nspanel"]
+# tauri-nspanel (macOS overlay panel) and pokka-core (Pokka's speech engine) are
+# only published on GitHub.
+allow-git = ["https://github.com/ahkohd/tauri-nspanel", "https://github.com/bgub/pokka"]
