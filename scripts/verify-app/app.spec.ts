@@ -31,6 +31,7 @@ import {
   restart,
   set,
   skip,
+  startedPlaybacks,
   state,
   TAURI,
 } from "./control";
@@ -236,14 +237,21 @@ test("settings: previews the voice", async () => {
   const previewsBefore = finishedPreviews(session);
   await open("general");
   await click("Preview voice");
+  let overlayShown = false;
   await expect
-    .poll(() => finishedPreviews(session), {
-      message: "the preview finishes",
-      timeout: 30_000,
-    })
+    .poll(
+      async () => {
+        overlayShown ||= (await state(false)).overlay.visible;
+        return finishedPreviews(session);
+      },
+      {
+        message: "the preview finishes",
+        timeout: 30_000,
+        intervals: [100],
+      },
+    )
     .toBe(previewsBefore + 1);
-  const { overlay } = await state(false);
-  expect(overlay.visible, "overlay visible after the preview").toBe(false);
+  expect(overlayShown, "overlay shown by the preview").toBe(false);
   expect(await historyEntries(session), "history").toHaveLength(entriesBefore);
   await readToEnd(SHORT_TEXT);
 });
@@ -276,6 +284,21 @@ test("settings: a cancelled preview unloads the model", async () => {
     .poll(() => finishedLoads(session), { timeout: 30_000 })
     .toBe(loadsBefore + 1);
   await expect.poll(model, "model after a stop while loading").toBeNull();
+
+  // A page that closes stops its preview, also when voice lists that wait for
+  // the model keep the app busy.
+  const playbacksBefore = startedPlaybacks(session);
+  await mainWindow(session).run(
+    `const { invoke } = window.__TAURI_INTERNALS__;
+    for (let i = 0; i < 8; i++) invoke("get_voices");
+    invoke("preview_voice");
+    invoke("stop_voice_preview");`,
+  );
+  await expect
+    .poll(() => finishedLoads(session), { timeout: 30_000 })
+    .toBe(loadsBefore + 2);
+  await sleep(3000);
+  expect(startedPlaybacks(session), "playbacks").toBe(playbacksBefore);
 
   await set("Speech Speed", "1×");
   await open("advanced");

@@ -250,6 +250,10 @@ const appLog = (session: Session) =>
 export const finishedLoads = (session: Session) =>
   appLog(session).split("model loaded successfully").length - 1;
 
+/** How many times a read or a voice preview started to play. */
+export const startedPlaybacks = (session: Session) =>
+  appLog(session).split("TTS playback started").length - 1;
+
 /** How many voice previews played to their end. */
 export const finishedPreviews = (session: Session) =>
   appLog(session).split("Voice preview finished").length - 1;
@@ -526,6 +530,7 @@ async function downloadModels(session: Session, names: string[]) {
     const folder = join(DOWNLOADED_MODELS, name);
     rmSync(`${folder}.partial`, { recursive: true, force: true });
     desktop.copyFolder(join(DATA, "models", name), `${folder}.partial`);
+    rmSync(folder, { recursive: true, force: true });
     renameSync(`${folder}.partial`, folder);
   }
 }
