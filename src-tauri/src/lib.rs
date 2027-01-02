@@ -323,6 +323,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::toggle_tts_pause,
         commands::skip_sentence,
         commands::preview_voice,
+        commands::wait_for_voice_preview,
         commands::stop_voice_preview,
         commands::drag_overlay,
         commands::audio::get_available_output_devices,

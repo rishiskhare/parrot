@@ -201,20 +201,24 @@ pub fn skip_sentence(tts_manager: State<'_, Arc<TTSManager>>, skip: SentenceSkip
     tts_manager.skip_sentence(skip);
 }
 
-/// Speaks a phrase with the selected voice. Returns when the preview ends. An
-/// error reaches the user as a `tts-error` event, as for a read.
+/// Starts to speak a phrase with the selected voice. An error reaches the user
+/// as a `tts-error` event, as for a read.
 #[specta::specta]
 #[tauri::command]
-pub async fn preview_voice(tts_manager: State<'_, Arc<TTSManager>>) -> Result<(), String> {
-    let Some(preview) = tts_manager.preview_voice() else {
-        return Ok(());
-    };
-    tauri::async_runtime::spawn_blocking(move || {
-        // A panic is already logged.
-        let _ = preview.join();
-    })
-    .await
-    .map_err(|e| e.to_string())
+pub fn preview_voice(tts_manager: State<'_, Arc<TTSManager>>) {
+    // Not async, so that it runs on the main thread like `stop_voice_preview`.
+    // An async command can start late, after the stop that should have ended it.
+    tts_manager.preview_voice();
+}
+
+/// Returns when the latest voice preview ends.
+#[specta::specta]
+#[tauri::command]
+pub async fn wait_for_voice_preview(tts_manager: State<'_, Arc<TTSManager>>) -> Result<(), String> {
+    let tts_manager = Arc::clone(&tts_manager);
+    tauri::async_runtime::spawn_blocking(move || tts_manager.wait_for_voice_preview())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[specta::specta]

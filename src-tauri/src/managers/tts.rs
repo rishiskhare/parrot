@@ -63,6 +63,8 @@ pub struct TTSManager {
     active_request: Arc<AtomicU64>,
     lifecycle_state: Arc<AtomicU8>,
     current_read: Arc<Mutex<Option<CurrentRead>>>,
+    /// The thread of the latest voice preview.
+    voice_preview: Mutex<Option<JoinHandle<()>>>,
     /// How many calls are reading the voice list, which needs the loaded model.
     voice_list_requests: AtomicUsize,
     last_activity: Arc<AtomicU64>,
@@ -302,6 +304,7 @@ impl TTSManager {
             active_request,
             lifecycle_state,
             current_read: Arc::new(Mutex::new(None)),
+            voice_preview: Mutex::new(None),
             voice_list_requests: AtomicUsize::new(0),
             last_activity,
             shutdown_signal,
@@ -500,13 +503,31 @@ impl TTSManager {
     }
 
     /// Speaks a phrase with the selected voice, instead of any speech in
-    /// progress. The returned thread ends with the preview. `None` if other
-    /// speech started first.
-    pub fn preview_voice(&self) -> Option<JoinHandle<()>> {
+    /// progress. Does nothing more if other speech starts first.
+    pub fn preview_voice(&self) {
         self.stop();
-        let request_id = self.begin_request()?;
+        let Some(request_id) = self.begin_request() else {
+            return;
+        };
         self.initiate_model_load();
-        self.start(Speech::VoicePreview, request_id)
+        let preview = self.start(Speech::VoicePreview, request_id);
+        *self.lock_voice_preview() = preview;
+    }
+
+    /// Waits until the latest voice preview ends.
+    pub fn wait_for_voice_preview(&self) {
+        let is_running = || {
+            self.lock_voice_preview()
+                .as_ref()
+                .is_some_and(|preview| !preview.is_finished())
+        };
+        while is_running() {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn lock_voice_preview(&self) -> MutexGuard<'_, Option<JoinHandle<()>>> {
+        self.voice_preview.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Stops a voice preview, and no other speech. Returns whether one was

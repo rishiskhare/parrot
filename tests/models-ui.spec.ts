@@ -202,9 +202,7 @@ test.describe("Model settings", () => {
     const previewCalls = async (page: Page) =>
       (await invokeCalls(page))
         .map((call) => call.cmd)
-        .filter(
-          (cmd) => cmd.endsWith("voice_preview") || cmd === "preview_voice",
-        );
+        .filter((cmd) => ["preview_voice", "stop_voice_preview"].includes(cmd));
 
     /** Opens General with a preview that plays until it is stopped. */
     async function startPreview(page: Page) {
@@ -214,7 +212,7 @@ test.describe("Model settings", () => {
         ],
         get_current_model: "kokoro",
         get_voices: [voice("af_heart", "Heart", "en-US", "Female")],
-        preview_voice: { __pending: true },
+        wait_for_voice_preview: { __pending: true },
       });
       await page.goto("/");
       await play(page).click();
@@ -235,7 +233,7 @@ test.describe("Model settings", () => {
     test("offers to play again when it ends", async ({ page }) => {
       await startPreview(page);
       await stop(page).click();
-      await setResponse(page, "preview_voice", null);
+      await setResponse(page, "wait_for_voice_preview", null);
       await play(page).click();
       await expect
         .poll(async () => (await previewCalls(page)).at(-1))
@@ -264,7 +262,7 @@ test.describe("Model settings", () => {
           selected_voices: { kokoro: "af_heart" },
         },
         get_voices: [],
-        preview_voice: { __pending: true },
+        wait_for_voice_preview: { __pending: true },
       });
       await page.goto("/");
       await play(page).click();

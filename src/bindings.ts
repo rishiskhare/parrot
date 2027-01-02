@@ -295,12 +295,18 @@ async skipSentence(skip: SentenceSkip) : Promise<void> {
     await TAURI_INVOKE("skip_sentence", { skip });
 },
 /**
- * Speaks a phrase with the selected voice. Returns when the preview ends. An
- * error reaches the user as a `tts-error` event, as for a read.
+ * Starts to speak a phrase with the selected voice. An error reaches the user
+ * as a `tts-error` event, as for a read.
  */
-async previewVoice() : Promise<Result<null, string>> {
+async previewVoice() : Promise<void> {
+    await TAURI_INVOKE("preview_voice");
+},
+/**
+ * Returns when the latest voice preview ends.
+ */
+async waitForVoicePreview() : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("preview_voice") };
+    return { status: "ok", data: await TAURI_INVOKE("wait_for_voice_preview") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

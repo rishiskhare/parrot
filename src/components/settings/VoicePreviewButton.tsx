@@ -35,6 +35,7 @@ export const VoicePreviewButton: React.FC<VoicePreviewButtonProps> = ({
     }
     try {
       await commands.previewVoice();
+      await commands.waitForVoicePreview();
     } finally {
       if (preview === latestPreview.current) setIsPlaying(false);
     }
