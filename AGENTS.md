@@ -19,7 +19,7 @@ Prove that a change works before you call it done.
 - `bun scripts/verify-app/control.ts --help` lists the commands for trying one thing by hand, such as a change that no check covers yet.
 - When a change adds behavior, add a check for it to [app.spec.ts](scripts/verify-app/app.spec.ts).
 - The checks and `control.ts` find controls by their accessible role and name, so give each new control both.
-- The checks don't cover the tray menu, how speech sounds, first-run setup, recording a shortcut, updates, Linux or Windows.
+- The checks don't cover the tray menu, dragging the overlay, how speech sounds, first-run setup, recording a shortcut, updates, Linux or Windows.
 
 It needs macOS. The app that runs the command needs the Accessibility permission, and the user's own Parrot must have the Kokoro-82M and Phonon-31M models. Only one worktree can run it at a time.
 

@@ -224,3 +224,10 @@ pub fn stop_voice_preview(tts_manager: State<'_, Arc<TTSManager>>) {
         tts_manager.maybe_unload_immediately("the voice preview");
     }
 }
+
+/// Moves the overlay with the mouse until the button is released.
+#[specta::specta]
+#[tauri::command]
+pub fn drag_overlay(app: AppHandle) {
+    crate::overlay::start_dragging(&app);
+}

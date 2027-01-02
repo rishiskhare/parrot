@@ -18,6 +18,10 @@
   color: #f1f3ef;
   font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* Dragging the card moves the window. */
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
   opacity: 0;
   transition: opacity 150ms ease-out;
 }

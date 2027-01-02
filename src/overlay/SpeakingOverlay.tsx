@@ -9,7 +9,13 @@ import {
   SkipForward,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { commands, type ModelInfo } from "@/bindings";
 import { formatSpeed, TTS_SPEEDS } from "@/lib/utils/ttsSpeed";
@@ -114,6 +120,12 @@ export default function SpeakingOverlay() {
     if (result.status === "ok") setPaused(result.data);
   };
 
+  // The system moves the window with the mouse from here on.
+  const startDrag = (event: MouseEvent) => {
+    const onButton = (event.target as Element).closest("button");
+    if (event.button === 0 && !onButton) void commands.dragOverlay();
+  };
+
   // Choosing a speed or model restarts the read from the sentence playing.
   // The buttons then show the setting the backend holds, also if the
   // change failed.
@@ -134,7 +146,12 @@ export default function SpeakingOverlay() {
   );
 
   return (
-    <div className="overlay" data-visible={visible} data-state={state}>
+    <div
+      className="overlay"
+      data-visible={visible}
+      data-state={state}
+      onMouseDown={startDrag}
+    >
       <p className="overlay-text">
         {speaking ? caption?.text : t("overlay.processing")}
       </p>

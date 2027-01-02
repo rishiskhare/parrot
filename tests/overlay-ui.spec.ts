@@ -72,4 +72,15 @@ test.describe("Speaking overlay (mocked Tauri backend)", () => {
     await expect(button(page, "Previous sentence")).toBeDisabled();
     await expect(button(page, "Stop")).toBeEnabled();
   });
+
+  test("moves when dragged, except by its buttons", async ({ page }) => {
+    await speak(page, "The first sentence.");
+    await button(page, "Next sentence").click();
+    await overlay(page).click({ button: "right", position: { x: 20, y: 20 } });
+    expect(await argsOf(page, "drag_overlay")).toEqual([]);
+
+    await page.getByText("The first sentence.").hover();
+    await page.mouse.down();
+    await expect.poll(() => argsOf(page, "drag_overlay")).toHaveLength(1);
+  });
 });

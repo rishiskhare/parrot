@@ -276,6 +276,8 @@ pub fn change_overlay_position_setting(app: AppHandle, position: String) -> Resu
         }
     };
     settings.overlay_position = parsed;
+    // Turning the overlay on again brings it back to where it started.
+    settings.overlay_placement = None;
     settings::write_settings(&app, settings);
     Ok(())
 }

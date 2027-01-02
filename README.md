@@ -66,7 +66,7 @@ Don't bind `pkill -USR1`. WebKitGTK, the web engine inside Parrot, uses that sig
 <details>
 <summary>Troubleshooting</summary>
 
-- The speaking overlay is off by default on Linux, because some compositors make it the active window and it takes focus from your app. To turn it on, go to **Settings → Advanced → Show Overlay**.
+- The speaking overlay is off by default on Linux, because some compositors make it the active window and it takes focus from your app. To turn it on, go to **Settings → Advanced → Show Overlay**. On Wayland, you may not be able to drag it.
 - If you see `error while loading shared libraries: libgtk-layer-shell.so.0`, install `libgtk-layer-shell0` (Ubuntu/Debian) or `gtk-layer-shell` (Fedora, Arch).
 
 </details>

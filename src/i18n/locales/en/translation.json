@@ -142,7 +142,7 @@
       },
       "overlay": {
         "label": "Show Overlay",
-        "description": "Show the text being read in a bar at the bottom of the screen. Off by default on Linux, where some compositors give the overlay keyboard focus."
+        "description": "Show the text being read in a small bar. Drag it anywhere on the screen. To move it back to the bottom, turn this off and on again. Off by default on Linux, where some compositors give the overlay keyboard focus."
       },
       "modelUnload": {
         "title": "Unload Model",

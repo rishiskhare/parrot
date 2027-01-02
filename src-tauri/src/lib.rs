@@ -324,6 +324,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::skip_sentence,
         commands::preview_voice,
         commands::stop_voice_preview,
+        commands::drag_overlay,
         commands::audio::get_available_output_devices,
         commands::audio::set_selected_output_device,
         commands::history::get_history_entries,
