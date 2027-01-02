@@ -1365,6 +1365,36 @@ fn open_output_stream(app_handle: &AppHandle) -> std::result::Result<MixerDevice
 /// Longest first chunk. About 1 s of synthesis with Kokoro on an M1 Max.
 const FIRST_CHUNK_MAX_CHARS: usize = 80;
 
+/// Shorter sentences are read together with the next one. Models read very short
+/// text badly: Kokoro is weak on it, and Pokka may make up words.
+const SENTENCE_MIN_CHARS: usize = 12;
+
+/// The sentences of `text`, with each very short one joined to the next, or to
+/// the one before it at the end of the text.
+fn sentences(text: &str, lang: &str) -> Vec<String> {
+    // One space joins paragraphs too, because Pokka splits text at line breaks.
+    let join = |start: &mut String, end: &str| {
+        if start.ends_with(char::is_whitespace) {
+            start.truncate(start.trim_end().len());
+            start.push(' ');
+        }
+        start.push_str(end);
+    };
+    let mut sentences: Vec<String> = Vec::new();
+    let mut short = String::new();
+    for sentence in sentencex::segment(lang, text) {
+        join(&mut short, sentence);
+        if short.trim().chars().count() >= SENTENCE_MIN_CHARS {
+            sentences.push(std::mem::take(&mut short));
+        }
+    }
+    match sentences.last_mut() {
+        Some(last) => join(last, &short),
+        None => sentences.push(short),
+    }
+    sentences
+}
+
 /// Splits text into sentences to synthesize one at a time, as kokoro.js does.
 /// A chunk may be at most as long as the text queued before it (or
 /// `FIRST_CHUNK_MAX_CHARS`), so playback never waits for synthesis while
@@ -1372,12 +1402,12 @@ const FIRST_CHUNK_MAX_CHARS: usize = 80;
 fn split_for_playback(text: &str, lang: &str) -> Vec<Chunk> {
     let mut chunks = Vec::new();
     let mut queued_chars = 0;
-    for sentence in sentencex::segment(lang, text) {
+    for sentence in sentences(text, lang) {
         let mut rest = sentence.trim();
         let mut starts_sentence = true;
         while !rest.is_empty() {
             let budget = queued_chars.max(FIRST_CHUNK_MAX_CHARS);
-            let end = clause_end(rest, budget).unwrap_or(rest.len());
+            let end = clause_end(rest, budget, lang).unwrap_or(rest.len());
             let chunk = rest[..end].trim();
             queued_chars += chunk.chars().count();
             chunks.push(Chunk {
@@ -1394,14 +1424,19 @@ fn split_for_playback(text: &str, lang: &str) -> Vec<Chunk> {
 /// When `text` is longer than `budget` characters, returns the byte index just
 /// after its last clause boundary within `budget`, trying Kokoro's split points
 /// in order (`:;`, then `,—`), as kokoro's `waterfall_last` does. ASCII marks
-/// count only before a space, so "3,5" and "10:30" stay whole.
-fn clause_end(text: &str, budget: usize) -> Option<usize> {
+/// count only before a space, so "3,5" and "10:30" stay whole. Thai has no
+/// marks. It puts a space between its phrases and sentences.
+fn clause_end(text: &str, budget: usize, lang: &str) -> Option<usize> {
     let limit = text.char_indices().nth(budget)?.0;
-    [":;：；", ",—，、"].into_iter().find_map(|marks| {
+    let marks: &[&str] = match lang {
+        "th" => &[" "],
+        _ => &[":;：；؛", ",—，、،"],
+    };
+    marks.iter().find_map(|marks| {
         text[..limit].char_indices().rev().find_map(|(i, ch)| {
             let end = i + ch.len_utf8();
             let boundary = marks.contains(ch)
-                && (!ch.is_ascii() || text[end..].starts_with(char::is_whitespace));
+                && (!ch.is_ascii_punctuation() || text[end..].starts_with(char::is_whitespace));
             boundary.then_some(end)
         })
     })
@@ -1466,8 +1501,29 @@ mod tests {
 
     #[test]
     fn speaks_one_sentence_per_chunk() {
-        let chunks = split_for_playback("First sentence. Second sentence? Third!", "en");
-        assert_eq!(chunks, ["First sentence.", "Second sentence?", "Third!"]);
+        let chunks = split_for_playback("First sentence. Second sentence? The third one!", "en");
+        assert_eq!(
+            chunks,
+            ["First sentence.", "Second sentence?", "The third one!"]
+        );
+    }
+
+    #[test]
+    fn joins_very_short_sentences_to_their_neighbours() {
+        let split = |text, language| split_for_playback(text, language);
+        assert_eq!(
+            split("Yes. I read it. It was a good book. Wow!", "en"),
+            ["Yes. I read it.", "It was a good book. Wow!"]
+        );
+        assert_eq!(
+            split("네.\n\n오늘 기분이 어떠세요?", "ko"),
+            ["네. 오늘 기분이 어떠세요?"]
+        );
+        assert_eq!(
+            split("早上好。你今天怎么样？", "zh"),
+            ["早上好。你今天怎么样？"]
+        );
+        assert_eq!(split("Yes.", "en"), ["Yes."]);
     }
 
     #[test]
@@ -1488,13 +1544,55 @@ mod tests {
     #[test]
     fn splits_cjk_and_hindi_sentences() {
         assert_eq!(
-            split_for_playback("政府宣布了新的经济措施。明年开始实施！", "zh"),
-            ["政府宣布了新的经济措施。", "明年开始实施！"]
+            split_for_playback("政府宣布了新的经济措施。这些措施从明年开始实施！", "zh"),
+            ["政府宣布了新的经济措施。", "这些措施从明年开始实施！"]
         );
         assert_eq!(
             split_for_playback("सरकार ने घोषणा की। यह अच्छा है।", "hi").len(),
             2
         );
+    }
+
+    #[test]
+    fn splits_sentences_of_other_scripts() {
+        for (language, text) in [
+            ("ar", "كيف حالك اليوم؟ صباح الخير يا صديقي."),
+            ("fa", "امروز حال شما چطور است؟ صبح بخیر دوست من."),
+            ("ur", "صبح بخیر میرے دوست۔ آج آپ کیسے ہیں؟"),
+            ("bn", "সুপ্রভাত আমার বন্ধু। আজ আপনি কেমন আছেন?"),
+            (
+                "ja",
+                "今日はとても天気がいいですね。公園まで散歩に行きませんか？",
+            ),
+            (
+                "ko",
+                "오늘은 날씨가 정말 좋습니다. 공원으로 산책하러 가실래요?",
+            ),
+            ("uk", "Доброго ранку, друже. Як у тебе справи?"),
+        ] {
+            assert_eq!(split_for_playback(text, language).len(), 2, "{language}");
+        }
+    }
+
+    #[test]
+    fn splits_long_arabic_script_sentences_at_their_clauses() {
+        let text = format!(
+            "{}، {}",
+            "كلمة ".repeat(12).trim(),
+            "كلمة ".repeat(12).trim()
+        );
+        assert_eq!(split_for_playback(&text, "ar").len(), 2);
+    }
+
+    #[test]
+    fn splits_long_thai_text_at_its_spaces() {
+        let phrase = "ยามเช้าอากาศเย็นสบาย";
+        let text = [phrase; 20].join(" ");
+        let chunks = split_for_playback(&text, "th");
+        assert!(chunks.len() > 1);
+        assert!(chunks[0].chars().count() <= FIRST_CHUNK_MAX_CHARS);
+        assert_eq!(chunks.join(" "), text);
+        assert!(chunks.iter().all(|chunk| chunk.ends_with(phrase)));
     }
 
     #[test]
@@ -2080,7 +2178,7 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
     #[test]
     fn a_restart_splits_the_rest_again_and_keeps_its_sentences() {
         let clause = "this clause has some words, and so does this one, ".repeat(4);
-        let text = format!("Hi. Well, {clause}the end. Bye.");
+        let text = format!("Hello to everyone. Well, {clause}the end. Goodbye to everyone.");
         let chunks = super::split_for_playback(&text, "en");
         let start = 2;
         assert!(!chunks[start].starts_sentence, "{chunks:?}");
@@ -2104,7 +2202,10 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
             let first_word = |c: &Chunk| words(&c.text)[0].to_string();
             starts.map(first_word).collect()
         };
-        assert_eq!(sentence_starts(&resumed.chunks), ["Hi.", "Well,", "Bye."]);
+        assert_eq!(
+            sentence_starts(&resumed.chunks),
+            ["Hello", "Well,", "Goodbye"]
+        );
     }
 
     #[test]
