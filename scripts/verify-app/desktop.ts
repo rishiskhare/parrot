@@ -15,6 +15,8 @@ export interface Desktop {
   pauseKey: string | null;
   press: (shortcut: string) => void;
 
+  /** Fails if a package that `start` or the checks need isn't installed. */
+  requirePackages: () => void;
   /** Starts the screen and speakers that the test copy uses. */
   start: () => Promise<void>;
   /** Makes this process use what `start` started, maybe in another process. */

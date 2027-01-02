@@ -31,6 +31,7 @@ export const macos: Desktop = {
       `tell application "System Events" to key code ${KEY_CODES[shortcut]} using {control down, option down, shift down}`,
     ),
 
+  requirePackages: () => {},
   start: async () => {},
   attach: () => {},
   stop: async () => {},

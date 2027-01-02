@@ -83,24 +83,32 @@ function position(pid: number): [number, number] {
 const readState = (): VirtualDesktop | null =>
   existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : null;
 
-function requirePrograms(): void {
-  const missing = Object.keys(PACKAGES).filter((program) => {
-    try {
-      output("sh", ["-c", `command -v ${program}`]);
-      return false;
-    } catch {
-      return true;
-    }
-  });
-  if (missing.length > 0) {
-    const packages = missing.map((program) => PACKAGES[program]).join(" ");
-    throw new Failure(
-      `Missing programs: ${missing.join(", ")}. On Ubuntu or Debian, run: sudo apt install ${packages}`,
-    );
-  }
+/** Whether ALSA, which Parrot plays through, can send sound to PulseAudio. */
+function hasPulsePlugin(): boolean {
+  const libraries = output("pkg-config", ["--variable=libdir", "alsa"]);
+  return existsSync(join(libraries, "alsa-lib/libasound_module_pcm_pulse.so"));
 }
 
 export const linux: Desktop = {
+  requirePackages() {
+    const missing = Object.keys(PACKAGES)
+      .filter((program) => {
+        try {
+          output("sh", ["-c", `command -v ${program}`]);
+          return false;
+        } catch {
+          return true;
+        }
+      })
+      .map((program) => PACKAGES[program]);
+    if (!hasPulsePlugin()) missing.push("libasound2-plugins");
+    if (missing.length > 0) {
+      throw new Failure(
+        `Missing packages. On Ubuntu or Debian, run: sudo apt install ${missing.join(" ")}`,
+      );
+    }
+  },
+
   appData: APP_DATA,
   logs: (appId) => join(APP_DATA, appId, "logs"),
 
@@ -114,7 +122,6 @@ export const linux: Desktop = {
     ),
 
   async start() {
-    requirePrograms();
     await linux.stop();
     // In the temporary folder, because the path of a socket must be short.
     const folder = mkdtempSync(join(tmpdir(), "parrot-verify-"));
@@ -186,8 +193,11 @@ export const linux: Desktop = {
 
   buildTextWindow(path, log) {
     const source = join(import.meta.dirname, "text-window.c");
-    const gtk = output("pkg-config", ["--cflags", "--libs", "gtk+-3.0"]);
-    execFileSync("cc", [source, "-o", path, ...gtk.split(/\s+/)], {
+    const gtk = execFileSync("pkg-config", ["--cflags", "--libs", "gtk+-3.0"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", log],
+    });
+    execFileSync("cc", [source, "-o", path, ...gtk.trim().split(/\s+/)], {
       stdio: ["ignore", log, log],
     });
   },

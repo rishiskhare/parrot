@@ -457,6 +457,7 @@ export async function launch(model: string, needed = [model]) {
   if (!MODELS.includes(model)) {
     throw new Failure(`Unknown model: ${model}. Models: ${MODELS.join(", ")}`);
   }
+  desktop.requirePackages();
   await requireNoOtherCopy();
   const started = new Date().toISOString().replace(/[:.]/g, "-");
   const evidence = join(WORK, "evidence", started);
@@ -489,9 +490,16 @@ async function downloadModels(names: string[], evidence: string) {
               (error) => { window.modelDownload = String(error); });`,
       name,
     );
-    const result = await waitFor(`the download of ${name}`, 10 * 60, () =>
-      mainWindow(session).run<string | null>("return window.modelDownload;"),
-    );
+    const result = await waitFor(`the download of ${name}`, 10 * 60, () => {
+      if (!isTestCopy(session.pid)) {
+        throw new Failure(
+          `Parrot quit during the download of ${name}. See ${join(evidence, "app.log")}`,
+        );
+      }
+      return mainWindow(session).run<string | null>(
+        "return window.modelDownload;",
+      );
+    });
     if (result !== "done") {
       throw new Failure(`Couldn't download ${name}: ${result}`);
     }
