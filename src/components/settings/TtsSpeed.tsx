@@ -18,8 +18,8 @@ export const TtsSpeed: React.FC = React.memo(() => {
 
   return (
     <SettingContainer
-      title={t("settings.advanced.ttsSpeed.title")}
-      description={t("settings.advanced.ttsSpeed.description")}
+      title={t("settings.sound.ttsSpeed.title")}
+      description={t("settings.sound.ttsSpeed.description")}
       tooltipPosition="bottom"
     >
       <Dropdown

@@ -39,7 +39,7 @@ Usage: bun scripts/verify-app/control.ts <command>
 Examples:
   control.ts read "Parrot reads this sentence."
   control.ts menu speed "1.5×"
-  control.ts open advanced
+  control.ts open general
   control.ts set "Speech Speed" "1.5×"
 
 What can mislead you:

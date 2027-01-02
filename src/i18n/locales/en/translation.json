@@ -110,6 +110,10 @@
     },
     "sound": {
       "title": "Sound",
+      "ttsSpeed": {
+        "title": "Speech Speed",
+        "description": "Playback speed for text-to-speech output."
+      },
       "outputDevice": {
         "title": "Output Device",
         "description": "Select the audio output device for speech",
@@ -120,12 +124,7 @@
     "advanced": {
       "groups": {
         "app": "App",
-        "speech": "Speech",
         "history": "History"
-      },
-      "ttsSpeed": {
-        "title": "Speech Speed",
-        "description": "Playback speed for text-to-speech output."
       },
       "startHidden": {
         "label": "Start Hidden",

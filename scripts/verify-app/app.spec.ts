@@ -71,11 +71,12 @@ test("settings: every page opens", async () => {
   const { settings: general } = await open("general");
   expect(Object.keys(general)).toContain("Read Aloud Shortcut");
   expect(Object.keys(general)).toContain("Voice");
+  expect(general["Speech Speed"]).toBe("1×");
   const { text: models } = await open("models");
   expect(models).toContain("Kokoro-82M");
   expect(models).toContain("Phonon-31M");
   const { settings: advanced } = await open("advanced");
-  expect(advanced["Speech Speed"]).toBe("1×");
+  expect(Object.keys(advanced)).toContain("Show Overlay");
   const { text: history } = await open("history");
   expect(history).toContain("No spoken text yet");
   const { settings: about } = await open("about");
@@ -172,7 +173,7 @@ test("overlay: the model menu changes a read", async () => {
 });
 
 test("settings: the speed changes the audio", async () => {
-  await open("advanced");
+  await open("general");
   await set("Speech Speed", "1×");
   const { audioSeconds: normal } = await readToEnd(SHORT_TEXT);
   await set("Speech Speed", "2×");
