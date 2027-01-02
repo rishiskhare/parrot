@@ -12,6 +12,7 @@ import {
   currentSession,
   DATA,
   drag,
+  finishedLoads,
   finishedPreviews,
   finishedReads,
   historyEntries,
@@ -173,15 +174,27 @@ test("overlay: stays where it is dragged", async () => {
   };
   await read(LONG_TEXT);
   const [x, y] = overlayPosition();
-  const dragged = [x - 200, y - 300];
-  expect((await drag(-200, -300)).position).toEqual(dragged);
+  expect((await drag(-200, -300)).position).toEqual([x - 200, y - 300]);
   await control("stop", false);
-  expect(await nextPosition(), "position in the next read").toEqual(dragged);
+  expect(await nextPosition(), "position in the next read").toEqual([
+    x - 200,
+    y - 300,
+  ]);
+
+  await read(LONG_TEXT);
+  await drag(50, 60);
   await restart();
-  expect(await nextPosition(), "position after a restart").toEqual(dragged);
+  expect(await nextPosition(), "position after quitting in a read").toEqual([
+    x - 150,
+    y - 240,
+  ]);
+
+  await read(LONG_TEXT);
+  await drag(50, 60);
   await open("advanced");
   await set("Show Overlay", "off");
   await set("Show Overlay", "on");
+  await control("stop", false);
   expect(await nextPosition(), "position after a reset").toEqual([x, y]);
 });
 
@@ -232,6 +245,41 @@ test("settings: previews the voice", async () => {
   const { overlay } = await state(false);
   expect(overlay.visible, "overlay visible after the preview").toBe(false);
   expect(await historyEntries(session), "history").toHaveLength(entriesBefore);
+  await readToEnd(SHORT_TEXT);
+});
+
+test("settings: a cancelled preview unloads the model", async () => {
+  const session = currentSession();
+  const model = () => modelLoaded(session);
+  await open("advanced");
+  await set("Unload Model", "Immediately");
+  await open("general");
+  // The voice list needs the model.
+  await expect.poll(model, { timeout: 30_000 }).not.toBeNull();
+  await click("Preview voice");
+  await set("Speech Speed", "1.25×");
+  await expect.poll(model, "model after a speed change").toBeNull();
+
+  // The cancelled preview can take a moment to end.
+  await expect
+    .poll(() =>
+      mainWindow(session).run<boolean>(
+        `return document.querySelector('[aria-label="Preview voice"]') !== null;`,
+      ),
+    )
+    .toBe(true);
+  const loadsBefore = finishedLoads(session);
+  await click("Preview voice");
+  await click("Stop preview");
+  expect(finishedLoads(session), "the model still loads").toBe(loadsBefore);
+  await expect
+    .poll(() => finishedLoads(session), { timeout: 30_000 })
+    .toBe(loadsBefore + 1);
+  await expect.poll(model, "model after a stop while loading").toBeNull();
+
+  await set("Speech Speed", "1×");
+  await open("advanced");
+  await set("Unload Model", "Never");
   await readToEnd(SHORT_TEXT);
 });
 

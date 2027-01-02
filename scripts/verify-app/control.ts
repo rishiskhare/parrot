@@ -71,13 +71,14 @@ const TEXT_WINDOW = join(WORK, "text-window");
 export const DATA = join(desktop.appData, APP_ID);
 const LOGS = desktop.logs(APP_ID);
 /**
- * Where the test copy's models come from: the user's own Parrot, or else the
- * folder that keeps the ones `launch` downloaded.
+ * Where the test copy's models come from: the folder that keeps the ones
+ * `launch` downloaded, or else the user's own Parrot. That Parrot may have only
+ * a part of a model, and the downloaded ones are always complete.
  */
 const DOWNLOADED_MODELS = join(homedir(), ".cache/parrot-verify/models");
 const MODEL_FOLDERS = [
-  join(desktop.appData, REAL_APP_ID, "models"),
   DOWNLOADED_MODELS,
+  join(desktop.appData, REAL_APP_ID, "models"),
 ];
 
 export const READ_KEY = desktop.readKey;
@@ -198,7 +199,7 @@ class Window {
   /** Calls a Tauri command, as the frontend does. */
   async invoke<T>(
     command: string,
-    args: Record<string, string> = {},
+    args: Record<string, unknown> = {},
   ): Promise<T> {
     const script = `const done = arguments[2];
       window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])
@@ -244,6 +245,10 @@ const readOverlay = (session: Session) =>
 
 const appLog = (session: Session) =>
   readFileSync(join(session.evidence, "app.log"), "utf8");
+
+/** How many times a speech model finished loading. */
+export const finishedLoads = (session: Session) =>
+  appLog(session).split("model loaded successfully").length - 1;
 
 /** How many voice previews played to their end. */
 export const finishedPreviews = (session: Session) =>
@@ -410,15 +415,13 @@ function build(logPath: string): void {
   }
 }
 
-/** The folder to copy a model from, or undefined if it isn't here yet. */
-const modelFolder = (name: string) =>
-  MODEL_FOLDERS.map((folder) => join(folder, name)).find(existsSync);
-
 function seedData(model: string): void {
   rmSync(DATA, { recursive: true, force: true });
   mkdirSync(join(DATA, "models"), { recursive: true });
   for (const name of MODELS) {
-    const folder = modelFolder(name);
+    const folder = MODEL_FOLDERS.map((models) => join(models, name)).find(
+      existsSync,
+    );
     if (folder) desktop.copyFolder(folder, join(DATA, "models", name));
   }
 
@@ -467,20 +470,33 @@ export async function launch(model: string, needed = [model]) {
   await requireNoOtherCopy();
   try {
     await desktop.start();
-    const missing = needed.filter((name) => !modelFolder(name));
-    if (missing.length > 0) await downloadModels(missing, evidence);
     seedData(model);
-    return await start(evidence);
+    const session = await startApp(evidence);
+    const missing = await missingModels(session, needed);
+    if (missing.length === 0) return await ready(session);
+    await downloadModels(session, missing);
+    await quit(session);
+    seedData(model);
+    return await ready(await startApp(evidence));
   } catch (error) {
     await cleanup();
     throw error;
   }
 }
 
-/** Downloads models with a test copy, and keeps them for the next launches. */
-async function downloadModels(names: string[], evidence: string) {
-  seedData(names[0]);
-  const session = await startApp(evidence);
+/** The models that the test copy doesn't have, or has only a part of. */
+async function missingModels(session: Session, names: string[]) {
+  const models = await mainWindow(session).invoke<
+    { id: string; is_downloaded: boolean }[]
+  >("get_available_models");
+  return names.filter(
+    (name) =>
+      !models.some(({ id, is_downloaded }) => id === name && is_downloaded),
+  );
+}
+
+/** Downloads models in the test copy, and keeps them for the next launches. */
+async function downloadModels(session: Session, names: string[]) {
   for (const name of names) {
     // The download outlasts a WebDriver command, so this only starts it.
     await mainWindow(session).run(
@@ -493,7 +509,7 @@ async function downloadModels(names: string[], evidence: string) {
     const result = await waitFor(`the download of ${name}`, 10 * 60, () => {
       if (!isTestCopy(session.pid)) {
         throw new Failure(
-          `Parrot quit during the download of ${name}. See ${join(evidence, "app.log")}`,
+          `Parrot quit during the download of ${name}. See ${join(session.evidence, "app.log")}`,
         );
       }
       return mainWindow(session).run<string | null>(
@@ -504,7 +520,6 @@ async function downloadModels(names: string[], evidence: string) {
       throw new Failure(`Couldn't download ${name}: ${result}`);
     }
   }
-  await quit(session);
   mkdirSync(DOWNLOADED_MODELS, { recursive: true });
   for (const name of names) {
     // Renamed at the end, so an interrupted copy never counts as the model.
@@ -515,24 +530,28 @@ async function downloadModels(names: string[], evidence: string) {
   }
 }
 
+/** Quits as the tray menu does, and starts the copy again with the same data. */
 export async function restart() {
   const session = currentSession();
-  await quit(session);
+  await mainWindow(session)
+    .invoke("plugin:process|exit", { code: 0 })
+    .catch(() => {}); // The copy can be gone before it answers.
+  await waitToQuit(session);
   try {
-    return await start(session.evidence);
+    return await ready(await startApp(session.evidence));
   } catch (error) {
     await cleanup();
     throw error;
   }
 }
 
-/** Starts the built copy with the data it has, and waits until it can read. */
-async function start(evidence: string) {
-  const session = await startApp(evidence);
+/** Waits until a started copy can read. */
+async function ready(session: Session) {
   await waitFor("the model to load", 60, () => modelLoaded(session));
   return doctor();
 }
 
+/** Starts the built copy with the data it has. */
 async function startApp(evidence: string): Promise<Session> {
   const logPath = join(evidence, "app.log");
   appendFileSync(logPath, START_MARK);
@@ -890,6 +909,10 @@ export async function click(label: string) {
 async function quit(session: Session): Promise<void> {
   if (!isTestCopy(session.pid)) return;
   process.kill(session.pid, "SIGTERM");
+  await waitToQuit(session);
+}
+
+async function waitToQuit(session: Session): Promise<void> {
   // The port can stay open for a moment after the process is gone.
   await waitFor(
     "Parrot to quit",
