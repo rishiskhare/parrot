@@ -41,6 +41,10 @@ Usage: bun scripts/verify-app/control.ts <command>
   open <page>                     Open general, models, advanced, history or about, and show its settings
   set <title> <value>             Change a setting on the open page. Switches take on or off
   click <label>                   Click a button on the open page. The first one if several match
+  type <label> <text>             Type into a text field on the open page
+  confirm <title>                 Answer yes in the native dialog with this title. Linux only
+  microphone <wav>                Play a WAV file into the virtual microphone. Linux only
+                                  While a dialog is open, set and click use the dialog instead of the page
 
 Examples:
   control.ts read "Parrot reads this sentence."
@@ -84,6 +88,8 @@ const MODEL_FOLDERS = [
 
 export const READ_KEY = desktop.readKey;
 export const PAUSE_KEY = desktop.pauseKey;
+/** Whether `microphone` works here. */
+export const HAS_MICROPHONE = desktop.playIntoMicrophone !== null;
 /** Whether `drag` works here. */
 export const CAN_DRAG = desktop.overlay !== null;
 
@@ -218,11 +224,22 @@ class Window {
     selector: string,
     using: "css selector" | "xpath" = "css selector",
   ): Promise<void> {
+    await this.send(`${await this.find(selector, using)}/click`, {});
+  }
+
+  /** Types into the first element that a CSS selector matches. */
+  async type(selector: string, text: string): Promise<void> {
+    await this.send(`${await this.find(selector, "css selector")}/value`, {
+      text,
+    });
+  }
+
+  private async find(selector: string, using: string): Promise<string> {
     const element = await this.send<Record<string, string>>("/element", {
       using,
       value: selector,
     });
-    await this.send(`/element/${Object.values(element)[0]}/click`, {});
+    return `/element/${Object.values(element)[0]}`;
   }
 
   async screenshot(path: string): Promise<void> {
@@ -791,9 +808,12 @@ export async function menu(name: string, item: string) {
   return report(session, `menu-${name}`);
 }
 
+/** What a user can use: an open dialog, or else the page. */
+const PAGE = `(document.querySelector("main dialog[open]") ?? document.querySelector("main"))`;
+
 const readPage = (session: Session) =>
   mainWindow(session).run<Page>(`
-    const page = document.querySelector("main");
+    const page = ${PAGE};
     const settings = {};
     for (const row of page.querySelectorAll("[role=group]")) {
       const heading = document.getElementById(row.getAttribute("aria-labelledby"));
@@ -852,7 +872,7 @@ export async function set(title: string, value: string) {
   if (settings[title] !== value) {
     const inRow = (script: string) =>
       window.run<string | null>(
-        `const row = [...document.querySelectorAll("[role=group]")].find((group) =>
+        `const row = [...${PAGE}.querySelectorAll("[role=group]")].find((group) =>
           document.getElementById(group.getAttribute("aria-labelledby"))
             .textContent === arguments[0]);
         ${script}`,
@@ -897,9 +917,9 @@ export async function set(title: string, value: string) {
 export async function click(label: string) {
   const session = currentSession();
   const buttons = await mainWindow(session).run<string[]>(
-    `const page = document.querySelector("main");
+    `const page = ${PAGE};
     const name = (b) => b.ariaLabel || b.title || b.textContent.trim();
-    const buttons = [...page.querySelectorAll("button")];
+    const buttons = [...page.querySelectorAll("button:enabled")];
     buttons.find((b) => name(b) === arguments[0])?.click();
     return buttons.map(name);`,
     label,
@@ -910,6 +930,50 @@ export async function click(label: string) {
     );
   }
   return reportPage(session, "click");
+}
+
+/** Types into a text field on the open page. */
+export async function type(label: string, text: string) {
+  const session = currentSession();
+  await mainWindow(session).type(`main input[aria-label="${label}"]`, text);
+  return reportPage(session, "type");
+}
+
+/** Answers yes in the native dialog with this title. */
+export async function confirm(title: string) {
+  const session = currentSession();
+  const { dialog } = desktop;
+  if (!dialog) {
+    throw new Failure("Answering a native dialog needs Linux so far");
+  }
+  const isOpen = () => dialog.isOpen(session.pid, title);
+  await waitFor(`the dialog ${title} to open`, 5, isOpen);
+  dialog.confirm(session.pid, title);
+  await waitFor(`the dialog ${title} to close`, 5, () => !isOpen());
+  return reportPage(session, "confirm");
+}
+
+/** Closes the main window, which hides it. Only `restart` shows it again. */
+export async function closeWindow() {
+  const { pid } = currentSession();
+  if (!desktop.closeWindow) {
+    throw new Failure("Closing the window needs Linux so far");
+  }
+  await waitFor("the main window to come to the front", 5, () =>
+    desktop.bringToFront(pid),
+  );
+  desktop.closeWindow();
+}
+
+/** Plays a WAV file into the virtual microphone. Returns while it plays. */
+export async function microphone(path: string) {
+  currentSession();
+  if (!desktop.playIntoMicrophone) {
+    throw new Failure("The virtual microphone needs Linux");
+  }
+  if (!existsSync(path)) throw new Failure(`No file ${path}`);
+  desktop.playIntoMicrophone(path);
+  return { playing: path };
 }
 
 async function quit(session: Session): Promise<void> {
@@ -981,6 +1045,12 @@ const commands: Record<string, () => Promise<object>> = {
     return set(title, value);
   },
   click: () => click(required(1, 'click "Save entry"')[0]),
+  type: () => {
+    const [label, text] = required(2, 'type "Voice Name" "My voice"');
+    return type(label, text);
+  },
+  confirm: () => confirm(required(1, 'confirm "Delete voice"')[0]),
+  microphone: () => microphone(required(1, "microphone speech.wav")[0]),
   pause: () => control("pause", args.includes("--shortcut")),
   resume: () => control("resume", args.includes("--shortcut")),
   stop: () => control("stop", args.includes("--shortcut")),

@@ -35,11 +35,13 @@ const PACKAGES: Record<string, string> = {
   openbox: "openbox",
   "dbus-run-session": "dbus-daemon",
   pulseaudio: "pulseaudio",
+  paplay: "pulseaudio-utils",
   xdotool: "xdotool",
 };
 
 // The window manager gives windows the focus, as on a real desktop. The null
-// sink plays in real time, which a pause or a stop needs.
+// sinks play in real time, which a pause or a stop needs. What plays on the one
+// called microphone is what the app records.
 const START = `
 cd "$1"
 Xvfb -displayfd 3 -screen 0 1600x1000x24 -nolisten tcp 3>display.tmp &
@@ -48,8 +50,11 @@ export DISPLAY=":$(cat display.tmp)"
 openbox &
 pulseaudio -n --daemonize=no --exit-idle-time=-1 \\
   -L "module-null-sink sink_name=speakers" \\
+  -L "module-null-sink sink_name=microphone" \\
   -L "module-native-protocol-unix socket=$1/pulse.socket" &
 until [ -S pulse.socket ]; do sleep 0.05; done
+pactl set-default-sink speakers
+pactl set-default-source microphone.monitor
 printf '%s\\n%s' "$DISPLAY" "$DBUS_SESSION_BUS_ADDRESS" > ready.tmp
 mv ready.tmp ready
 wait`;
@@ -65,10 +70,11 @@ function windowsOf(pid: number): string[] {
   }
 }
 
+const windowNamed = (pid: number, name: string) =>
+  windowsOf(pid).find((id) => xdotool("getwindowname", id) === name);
+
 function overlayWindow(pid: number): string {
-  const window = windowsOf(pid).find(
-    (id) => xdotool("getwindowname", id) === "Speaking",
-  );
+  const window = windowNamed(pid, "Speaking");
   if (!window) throw new Failure("The overlay isn't on the screen");
   return window;
 }
@@ -222,6 +228,20 @@ export const linux: Desktop = {
   chooseMenuItem: (position) =>
     // The first Down arrow highlights the first item. Return chooses it.
     void xdotool("key", ...Array(position).fill("Down"), "Return"),
+
+  closeWindow: () => void xdotool("key", "alt+F4"),
+
+  dialog: {
+    isOpen: (pid, title) => windowNamed(pid, title) !== undefined,
+    confirm(pid, title) {
+      xdotool("windowactivate", "--sync", windowNamed(pid, title)!);
+      // The mnemonic of the Yes button.
+      xdotool("key", "alt+y");
+    },
+  },
+
+  playIntoMicrophone: (path) =>
+    void spawn("paplay", ["--device=microphone", path], { stdio: "ignore" }),
 
   overlay: {
     position,

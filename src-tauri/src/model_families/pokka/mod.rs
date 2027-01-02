@@ -2,6 +2,7 @@
 //! `pokka-core`, on the CPU. Both use this engine, and differ in their weights
 //! and voices. Their files are listed in the model catalog (`managers/model.rs`).
 
+pub mod cloning;
 mod japanese;
 mod voices;
 
@@ -14,9 +15,12 @@ use pokka_core::{
 
 use super::japanese_reader::Reader;
 use super::time_stretch::time_stretch;
-use super::{LoadContext, ModelFamily, SpeechEngine, SynthesisResult, Voice};
+use super::{ClonedVoice, LoadContext, ModelFamily, SpeechEngine, SynthesisResult, Voice};
 use crate::managers::model::EngineType;
 pub use voices::{PokkaVoice, FULL_MODEL_VOICES, VOICES};
+
+/// The weights file, in the model directory.
+pub const WEIGHTS: &str = "model.safetensors";
 
 /// Shorter sentences join the one before them, as in Pokka's own frontend,
 /// because Pokka may repeat very short text.
@@ -78,30 +82,21 @@ impl PokkaEngine {
         let (language, accent) = split_tag(tag);
         Ok(self.frontend.encode(language, text, accent))
     }
-}
 
-impl SpeechEngine for PokkaEngine {
-    fn list_voices(&self) -> Vec<Voice> {
-        self.voices().map(describe_voice).collect()
-    }
-
-    /// Follows `generate_text` in Pokka's Python library.
-    fn synthesize(
-        &mut self,
+    /// Speaks `text` in the language of `tag` with the voice that `latents`
+    /// describe. Follows `generate_text` in Pokka's Python library.
+    fn speak(
+        &self,
         text: &str,
-        voice: &str,
+        latents: &[f32],
+        tag: &str,
         speed: f32,
     ) -> Result<SynthesisResult, String> {
-        let voice = self
-            .voices()
-            .find(|known| known.id == voice)
-            .ok_or_else(|| format!("Pokka has no voice '{voice}'"))?;
-        let (_, latents) = self.runtime.resolve_voice(voice.id, None)?;
-        let (language, _) = split_tag(voice.language);
+        let (language, _) = split_tag(tag);
 
         let max_tokens = chunking::default_max_tokens(language);
         let parts = chunking::split(text, max_tokens, true, MIN_PART_TOKENS, |part| {
-            Ok::<_, String>(self.encode(part, voice.language)?.len())
+            Ok::<_, String>(self.encode(part, tag)?.len())
         })?;
         let mut samples = Vec::new();
         for (part, paragraph_end) in parts {
@@ -109,7 +104,7 @@ impl SpeechEngine for PokkaEngine {
             if !part.contains(char::is_alphanumeric) {
                 continue;
             }
-            let tokens = self.encode(&part, voice.language)?;
+            let tokens = self.encode(&part, tag)?;
             let params = GenParams {
                 max_steps: default_chunk_max_steps(tokens.len()),
                 ..GenParams::default()
@@ -133,12 +128,42 @@ impl SpeechEngine for PokkaEngine {
     }
 }
 
+impl SpeechEngine for PokkaEngine {
+    fn list_voices(&self) -> Vec<Voice> {
+        self.voices().map(describe_voice).collect()
+    }
+
+    fn synthesize(
+        &mut self,
+        text: &str,
+        voice: &str,
+        speed: f32,
+    ) -> Result<SynthesisResult, String> {
+        let voice = self
+            .voices()
+            .find(|known| known.id == voice)
+            .ok_or_else(|| format!("Pokka has no voice '{voice}'"))?;
+        let (_, latents) = self.runtime.resolve_voice(voice.id, None)?;
+        self.speak(text, latents, voice.language, speed)
+    }
+
+    fn synthesize_cloned(
+        &mut self,
+        text: &str,
+        voice: &ClonedVoice,
+        speed: f32,
+    ) -> Result<SynthesisResult, String> {
+        self.speak(text, &voice.latents, &voice.language, speed)
+    }
+}
+
 fn describe_voice(voice: &PokkaVoice) -> Voice {
     Voice {
         id: voice.id.to_string(),
         name: voice.name.to_string(),
         language: voice.language.to_string(),
-        gender: voice.gender,
+        gender: Some(voice.gender),
+        is_cloned: false,
     }
 }
 

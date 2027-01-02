@@ -14,7 +14,8 @@ interface ProgressBarProps {
   showSpeed?: boolean;
 }
 
-const BAR_CLASSES =
+/** The colors and shape of a `<progress>` element. */
+export const BAR_CLASSES =
   "[&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-mid-gray/20 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-logo-primary";
 
 const clampPercentage = (value: number) => Math.max(0, Math.min(100, value));

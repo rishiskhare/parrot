@@ -2,12 +2,14 @@
 // needs, so it can run alone. After a failure, Playwright starts a new copy of
 // the app for the next check.
 import { expect, test } from "@playwright/test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   CAN_DRAG,
   cleanup,
   click,
+  closeWindow,
+  confirm,
   control,
   currentSession,
   DATA,
@@ -15,11 +17,13 @@ import {
   finishedLoads,
   finishedPreviews,
   finishedReads,
+  HAS_MICROPHONE,
   historyEntries,
   lastRead,
   launch,
   mainWindow,
   menu,
+  microphone,
   modelLoaded,
   MODELS,
   open,
@@ -34,6 +38,7 @@ import {
   startedPlaybacks,
   state,
   TAURI,
+  type,
 } from "./control";
 
 const SHORT_TEXT = "Parrot reads this short sentence.";
@@ -313,6 +318,125 @@ test("settings: a cancelled preview unloads the model", async () => {
   await open("advanced");
   await set("Unload Model", "Never");
   await readToEnd(SHORT_TEXT);
+});
+
+const pageText = () =>
+  mainWindow(currentSession()).run<string>(
+    `return document.querySelector("main").innerText;`,
+  );
+const selectModel = (id: string) =>
+  mainWindow(currentSession()).invoke("set_active_model", { modelId: id });
+
+/**
+ * Opens the dialog that creates a voice, ready to record. Returns a file with
+ * another model's speech, for the microphone.
+ */
+async function openVoiceDialog() {
+  await readToEnd(`${LONG_TEXT} ${LONG_TEXT}`);
+  const newest = (await historyEntries(currentSession())).reduce((a, b) =>
+    a.id > b.id ? a : b,
+  );
+  await selectModel("pokka-mini");
+  await restart();
+  await open("general");
+  await click("Create a voice");
+  await set("This is my voice, or I have this person's permission.", "on");
+  return join(DATA, "audio", newest.file_name);
+}
+
+/** Clicks Record, and waits until the microphone is on. */
+async function startRecording() {
+  await click("Record");
+  await expect.poll(pageText).toContain("Recording. It stops by itself");
+}
+
+test("voices: a closed dialog or window ends the recording", async () => {
+  test.skip(!HAS_MICROPHONE, "Only Linux has a virtual microphone");
+  const speech = await openVoiceDialog();
+  await microphone(speech);
+  await startRecording();
+  const playbacksBefore = startedPlaybacks(currentSession());
+  await mainWindow(currentSession()).invoke("preview_voice");
+  await expect
+    .poll(pageText, { timeout: 20_000 })
+    .toMatch(/[6-9] of 10 seconds/);
+  expect(startedPlaybacks(currentSession()), "speech while recording").toBe(
+    playbacksBefore,
+  );
+
+  // Opens the next dialog before the old recording has noticed its end.
+  await mainWindow(currentSession()).run(
+    `const button = (name) => [...document.querySelectorAll("main button")]
+      .find((b) => b.textContent === name);
+    button("Cancel").click();
+    setTimeout(() => button("Create a voice").click(), 50);`,
+  );
+  await sleep(1500);
+  expect(await pageText()).toContain("Find a quiet place");
+
+  await set("This is my voice, or I have this person's permission.", "on");
+  await startRecording();
+  await closeWindow();
+  await expect.poll(pageText).toContain("The recording was stopped.");
+  await restart();
+  await selectModel("kokoro");
+  await restart();
+});
+
+test("voices: records, speaks with and deletes an own voice", async () => {
+  test.skip(!HAS_MICROPHONE, "Only Linux has a virtual microphone");
+  const savedFiles = () => {
+    const folder = join(DATA, "voices");
+    return existsSync(folder) ? readdirSync(folder) : [];
+  };
+  const speech = await openVoiceDialog();
+
+  await startRecording();
+  await sleep(1000);
+  await click("Stop recording");
+  await expect.poll(pageText).toContain("Parrot heard no clear speech.");
+
+  await microphone(speech);
+  await startRecording();
+  await sleep(2000);
+  await click("Stop recording");
+  await expect.poll(pageText).toContain("Record at least 5.");
+
+  // The speech goes on, and the recording ends by itself after enough of it.
+  await startRecording();
+  await expect
+    .poll(pageText, { timeout: 60_000 })
+    .toContain("Your voice is ready.");
+  expect(savedFiles(), "voices before the save").toEqual([]);
+
+  const previewsBefore = finishedPreviews(currentSession());
+  await click("Preview voice");
+  await expect
+    .poll(() => finishedPreviews(currentSession()), { timeout: 60_000 })
+    .toBe(previewsBefore + 1);
+
+  await type("Voice Name", "Robin");
+  await click("Save");
+  await expect.poll(pageText).toContain("Robin (American)");
+  expect(savedFiles(), "voices after the save").toHaveLength(1);
+
+  // The voice is still there after a restart.
+  await restart();
+  expect((await open("general")).text).toContain("Robin (American)");
+  const usesOwnVoice = () =>
+    readFileSync(join(currentSession().evidence, "app.log"), "utf8").includes(
+      `(voice=${savedFiles()[0]})`,
+    );
+  await readToEnd(SHORT_TEXT);
+  expect(usesOwnVoice(), "the read used the saved voice").toBe(true);
+
+  await click("Delete voice");
+  await confirm("Delete voice");
+  await expect.poll(pageText).toContain("Auto (By Language)");
+  expect(savedFiles(), "voices after the deletion").toEqual([]);
+  await readToEnd(SHORT_TEXT);
+  await selectModel("kokoro");
+  await restart();
 });
 
 test("settings: the speed changes the audio", async () => {

@@ -59,6 +59,7 @@ pub struct ModelInfo {
     pub speed_score: f32,       // 0.0 to 1.0, higher is faster
     pub is_recommended: bool,   // Whether this is the recommended model for new users
     pub supported_languages: Vec<String>, // Languages this model supports
+    pub supports_voice_cloning: bool,
     /// The files that make up the model, each downloaded into the model directory.
     pub components: Vec<ModelComponent>,
 }
@@ -448,6 +449,7 @@ fn phonon_model() -> ModelInfo {
         speed_score: 0.90,
         is_recommended: false,
         supported_languages: vec!["en".to_string()],
+        supports_voice_cloning: false,
         components,
     }
 }
@@ -474,7 +476,7 @@ fn pokka_components(
     };
     let (weights_size_mb, weights_sha256) = weights;
     let mut components = vec![
-        file("model.safetensors", weights_size_mb, weights_sha256),
+        file(pokka::WEIGHTS, weights_size_mb, weights_sha256),
         file("config.json", 0, config_sha256),
         file(
             "tokenizer-v5.json",
@@ -549,6 +551,7 @@ fn pokka_model() -> ModelInfo {
         speed_score: 0.60,
         is_recommended: false,
         supported_languages: pokka::languages(&voices),
+        supports_voice_cloning: true,
         components,
     }
 }
@@ -578,6 +581,7 @@ fn pokka_mini_model() -> ModelInfo {
         speed_score: 0.90,
         is_recommended: false,
         supported_languages: pokka::languages(&voices),
+        supports_voice_cloning: true,
         components,
     }
 }
@@ -608,6 +612,7 @@ fn kokoro_model() -> ModelInfo {
         speed_score: 0.80,
         is_recommended: true,
         supported_languages: kokoro::supported_languages(),
+        supports_voice_cloning: false,
         components: vec![
             ModelComponent {
                 url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_uint8.onnx".to_string(),

@@ -138,7 +138,8 @@ fn describe_voices() -> Vec<Voice> {
             id: voice.id.to_string(),
             name: voice.name.to_string(),
             language: voice.language.to_string(),
-            gender: voice.gender,
+            gender: Some(voice.gender),
+            is_cloned: false,
         })
         .collect()
 }

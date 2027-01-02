@@ -33,7 +33,33 @@ pub struct Voice {
     pub name: String,
     /// BCP 47 tag of the language it speaks, e.g. "en-US".
     pub language: String,
-    pub gender: VoiceGender,
+    /// `None` for a cloned voice, whose gender Parrot doesn't know.
+    pub gender: Option<VoiceGender>,
+    /// The user made it, and can delete it.
+    pub is_cloned: bool,
+}
+
+/// A voice made from a recording.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClonedVoice {
+    pub id: String,
+    pub name: String,
+    /// BCP 47 tag of the language it speaks, one of the model's languages.
+    pub language: String,
+    /// What the model knows about the voice.
+    pub latents: Vec<f32>,
+}
+
+impl ClonedVoice {
+    pub fn describe(&self) -> Voice {
+        Voice {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            language: self.language.clone(),
+            gender: None,
+            is_cloned: true,
+        }
+    }
 }
 
 /// The saved voice if the model has it. Otherwise the model's first voice for
@@ -83,6 +109,17 @@ pub trait SpeechEngine: Send {
         voice: &str,
         speed: f32,
     ) -> Result<SynthesisResult, String>;
+
+    /// Speaks `text` with a cloned voice. Only for the models that the catalog
+    /// lists with `supports_voice_cloning`.
+    fn synthesize_cloned(
+        &mut self,
+        _text: &str,
+        _voice: &ClonedVoice,
+        _speed: f32,
+    ) -> Result<SynthesisResult, String> {
+        Err("this model can't speak with a cloned voice".to_string())
+    }
 }
 
 pub struct LoadContext<'a> {
@@ -129,7 +166,8 @@ mod tests {
             id: id.to_string(),
             name: id.to_string(),
             language: language.to_string(),
-            gender: VoiceGender::Female,
+            gender: Some(VoiceGender::Female),
+            is_cloned: false,
         }
     }
 

@@ -83,6 +83,9 @@ export const macos: Desktop = {
       key code 36
     end tell`),
 
+  closeWindow: null,
+  dialog: null,
+  playIntoMicrophone: null,
   overlay: null,
 
   program: (pid) => output("ps", ["-o", "comm=", "-p", String(pid)]),

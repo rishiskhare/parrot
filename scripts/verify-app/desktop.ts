@@ -36,6 +36,18 @@ export interface Desktop {
   /** Chooses an item in the open native menu. The first is 1. */
   chooseMenuItem: (position: number) => void;
 
+  /** Closes the front window with the keyboard. Null where that isn't supported yet. */
+  closeWindow: (() => void) | null;
+  /** Native dialogs. Null where that isn't supported yet. */
+  dialog: {
+    /** Whether a process shows a dialog with this title. */
+    isOpen: (pid: number, title: string) => boolean;
+    /** Answers yes in it. */
+    confirm: (pid: number, title: string) => void;
+  } | null;
+  /** Plays a WAV file into a virtual microphone. Null where there is none. */
+  playIntoMicrophone: ((path: string) => void) | null;
+
   /** Moves the overlay with the mouse. Null where that isn't supported yet. */
   overlay: {
     /** Where its top-left corner is, in pixels. */
