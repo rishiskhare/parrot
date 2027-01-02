@@ -230,6 +230,12 @@ test("overlay: the model menu changes a read", async () => {
   expect(await modelLoaded(currentSession())).toBe("phonon");
   await changeDuringRead("model", "Pokka Mini");
   expect(await modelLoaded(currentSession())).toBe("pokka-mini");
+  // Pokka reads a very short sentence badly, so it gets the next one too.
+  const shortStart =
+    "Yes. This sentence is long enough to pause in the middle.";
+  await read(shortStart);
+  expect((await control("pause", false)).overlay.text).toBe(shortStart);
+  await control("stop", false);
   await changeDuringRead("model", "Kokoro-82M");
   expect(await modelLoaded(currentSession())).toBe("kokoro");
 });

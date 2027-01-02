@@ -95,6 +95,12 @@ pub trait ModelFamily: Sync {
     fn engine_type(&self) -> EngineType;
 
     fn load(&self, ctx: &LoadContext) -> Result<Box<dyn SpeechEngine>, String>;
+
+    /// The shortest text to synthesize on its own, for a model that reads
+    /// shorter text badly.
+    fn min_chunk_chars(&self) -> usize {
+        0
+    }
 }
 
 /// Registered families.

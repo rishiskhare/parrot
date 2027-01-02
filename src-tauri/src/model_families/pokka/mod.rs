@@ -32,6 +32,12 @@ impl ModelFamily for Pokka {
     fn load(&self, ctx: &LoadContext) -> Result<Box<dyn SpeechEngine>, String> {
         Ok(Box::new(PokkaEngine::load(ctx.model_dir)?))
     }
+
+    /// Pokka may make up words around shorter text. The larger model does so for
+    /// Japanese and Korean sentences of up to 10 characters.
+    fn min_chunk_chars(&self) -> usize {
+        12
+    }
 }
 
 /// A loaded Pokka model, ready to synthesize.
