@@ -1389,10 +1389,15 @@ const FIRST_CHUNK_MAX_CHARS: usize = 80;
 
 /// The sentences of `text`, with the whitespace between them.
 fn sentences(text: &str, lang: &str) -> Vec<Chunk> {
-    sentencex::segment(lang, text)
-        .into_iter()
-        .map(|sentence| Chunk {
-            text: sentence.to_string(),
+    let boundaries = sentencex::get_sentence_boundaries(lang, text);
+    let starts = boundaries.iter().map(|sentence| sentence.start_byte);
+    // Each one lasts until the next starts, because sentencex leaves out some
+    // paragraph breaks in a long text.
+    let ends = starts.clone().skip(1).chain([text.len()]);
+    starts
+        .zip(ends)
+        .map(|(start, end)| Chunk {
+            text: text[start..end].to_string(),
             starts_sentence: true,
         })
         .collect()
@@ -1569,6 +1574,15 @@ mod tests {
             ["早上好。你今天怎么样？"]
         );
         assert_eq!(split("Yes.", "en"), ["Yes."]);
+    }
+
+    #[test]
+    fn a_short_paragraph_in_a_long_text_keeps_its_space() {
+        // sentencex drops the break between two parts of a text over 10 KB.
+        let paragraph = "This sentence fills the long text. ".repeat(290);
+        let text = format!("{}\n\nYes.\n\n{}", paragraph.trim(), paragraph.trim());
+        let chunks = split_with_minimum(&text, "en", 12);
+        assert!(chunks.contains(&"Yes. This sentence fills the long text.".to_string()));
     }
 
     #[test]
