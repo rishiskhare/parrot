@@ -8,6 +8,7 @@ import {
   CAN_DRAG,
   cleanup,
   click,
+  closeWindow,
   confirm,
   control,
   currentSession,
@@ -319,31 +320,70 @@ test("settings: a cancelled preview unloads the model", async () => {
   await readToEnd(SHORT_TEXT);
 });
 
+const pageText = () =>
+  mainWindow(currentSession()).run<string>(
+    `return document.querySelector("main").innerText;`,
+  );
+const selectModel = (id: string) =>
+  mainWindow(currentSession()).invoke("set_active_model", { modelId: id });
+
+/**
+ * Opens the dialog that creates a voice, ready to record. Returns a file with
+ * another model's speech, for the microphone.
+ */
+async function openVoiceDialog() {
+  await readToEnd(`${LONG_TEXT} ${LONG_TEXT}`);
+  const newest = (await historyEntries(currentSession())).reduce((a, b) =>
+    a.id > b.id ? a : b,
+  );
+  await selectModel("pokka-mini");
+  await restart();
+  await open("general");
+  await click("Create a voice");
+  await set("This is my voice, or I have this person's permission.", "on");
+  return join(DATA, "audio", newest.file_name);
+}
+
+test("voices: a closed dialog or window ends the recording", async () => {
+  test.skip(!HAS_MICROPHONE, "Only Linux has a virtual microphone");
+  const speech = await openVoiceDialog();
+  await microphone(speech);
+  await click("Record");
+  const playbacksBefore = startedPlaybacks(currentSession());
+  await mainWindow(currentSession()).invoke("preview_voice");
+  await expect
+    .poll(pageText, { timeout: 20_000 })
+    .toMatch(/[6-9] of 10 seconds/);
+  expect(startedPlaybacks(currentSession()), "speech while recording").toBe(
+    playbacksBefore,
+  );
+
+  // Opens the next dialog before the old recording has noticed its end.
+  await mainWindow(currentSession()).run(
+    `const button = (name) => [...document.querySelectorAll("main button")]
+      .find((b) => b.textContent === name);
+    button("Cancel").click();
+    setTimeout(() => button("Create a voice").click(), 50);`,
+  );
+  await sleep(1500);
+  expect(await pageText()).toContain("Find a quiet place");
+
+  await set("This is my voice, or I have this person's permission.", "on");
+  await click("Record");
+  await closeWindow();
+  await expect.poll(pageText).toContain("The recording was stopped.");
+  await restart();
+  await selectModel("kokoro");
+  await restart();
+});
+
 test("voices: records, speaks with and deletes an own voice", async () => {
   test.skip(!HAS_MICROPHONE, "Only Linux has a virtual microphone");
   const savedFiles = () => {
     const folder = join(DATA, "voices");
     return existsSync(folder) ? readdirSync(folder) : [];
   };
-  const pageText = () =>
-    mainWindow(currentSession()).run<string>(
-      `return document.querySelector("main").innerText;`,
-    );
-  const selectModel = (id: string) =>
-    mainWindow(currentSession()).invoke("set_active_model", { modelId: id });
-
-  // Another model's speech is what the microphone hears.
-  await readToEnd(`${LONG_TEXT} ${LONG_TEXT}`);
-  const newest = (await historyEntries(currentSession())).reduce((a, b) =>
-    a.id > b.id ? a : b,
-  );
-  const speech = join(DATA, "audio", newest.file_name);
-
-  await selectModel("pokka-mini");
-  await restart();
-  await open("general");
-  await click("Create a voice");
-  await set("This is my voice, or I have this person's permission.", "on");
+  const speech = await openVoiceDialog();
 
   await click("Record");
   await sleep(1000);

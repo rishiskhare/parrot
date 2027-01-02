@@ -56,7 +56,8 @@ struct Draft {
 struct Recorder {
     /// Counts the recordings, so an older one can't replace a newer one.
     id: u64,
-    stop: Arc<AtomicBool>,
+    /// Clearing it ends the recording.
+    is_recording: Arc<AtomicBool>,
     thread: Option<JoinHandle<Result<(), String>>>,
     draft: Option<Draft>,
 }
@@ -113,10 +114,11 @@ impl VoiceManager {
         let mut recorder = self.lock_recorder();
         discard(&mut recorder);
         let id = recorder.id;
-        let stop = Arc::clone(&recorder.stop);
+        recorder.is_recording.store(true, Ordering::SeqCst);
+        let is_recording = Arc::clone(&recorder.is_recording);
         let manager = Arc::clone(self);
         recorder.thread = Some(thread::spawn(move || {
-            let draft = manager.record(&stop, &model_dir)?;
+            let draft = manager.record(id, &is_recording, &model_dir)?;
             let mut recorder = manager.lock_recorder();
             if recorder.id == id {
                 recorder.draft = Some(draft);
@@ -127,12 +129,26 @@ impl VoiceManager {
 
     /// Ends the recording early and keeps it.
     pub fn stop_recording(&self) {
-        self.lock_recorder().stop.store(true, Ordering::SeqCst);
+        let recorder = self.lock_recorder();
+        recorder.is_recording.store(false, Ordering::SeqCst);
     }
 
     /// Ends the recording and forgets it.
     pub fn discard_recording(&self) {
         discard(&mut self.lock_recorder());
+    }
+
+    /// Like `discard_recording`, but keeps a recording that has already ended.
+    pub fn discard_unfinished_recording(&self) {
+        let mut recorder = self.lock_recorder();
+        if recorder.is_recording.load(Ordering::SeqCst) {
+            discard(&mut recorder);
+        }
+    }
+
+    /// Whether the microphone is in use.
+    pub fn is_recording(&self) -> bool {
+        self.lock_recorder().is_recording.load(Ordering::SeqCst)
     }
 
     /// Waits until the recording has become a voice, or returns why it can't.
@@ -178,21 +194,49 @@ impl VoiceManager {
         Ok(described)
     }
 
-    fn record(&self, stop: &AtomicBool, model_dir: &Path) -> Result<Draft, String> {
-        let report = |speech_seconds, is_recording| {
-            let progress = RecordingProgress {
-                speech_seconds,
-                is_recording,
-            };
-            let _ = self.app_handle.emit("voice-recording-progress", progress);
-        };
+    fn record(
+        &self,
+        id: u64,
+        is_recording: &AtomicBool,
+        model_dir: &Path,
+    ) -> Result<Draft, String> {
+        let speech = self.record_speech(id, is_recording);
+        is_recording.store(false, Ordering::SeqCst);
+        let speech = speech?;
+        if self.lock_recorder().id != id {
+            return Err("The recording was stopped.".to_string());
+        }
 
+        let speech_seconds = speech.len() as f32 / SPEECH_SAMPLE_RATE as f32;
+        check_length(speech_seconds)?;
+        self.report(id, speech_seconds, false);
+        let latents = encode_voice(model_dir, &speech).map_err(|e| {
+            error!("Couldn't clone the voice: {e}");
+            "Parrot couldn't create the voice. Try again.".to_string()
+        })?;
+        Ok(Draft { speech, latents })
+    }
+
+    /// Tells the UI about a recording, unless it was discarded.
+    fn report(&self, id: u64, speech_seconds: f32, is_recording: bool) {
+        if self.lock_recorder().id != id {
+            return;
+        }
+        let progress = RecordingProgress {
+            speech_seconds,
+            is_recording,
+        };
+        let _ = self.app_handle.emit("voice-recording-progress", progress);
+    }
+
+    /// Uses the microphone until there is enough speech, and returns the speech.
+    fn record_speech(&self, id: u64, is_recording: &AtomicBool) -> Result<Vec<f32>, String> {
         let microphone = microphone::record()?;
         let started = Instant::now();
         let mut recording: Vec<f32> = Vec::new();
         let mut speech = Vec::new();
         let mut speech_seconds = 0.0;
-        while !stop.load(Ordering::SeqCst)
+        while is_recording.load(Ordering::SeqCst)
             && speech_seconds < MAX_SPEECH_SECONDS
             && started.elapsed() < MAX_RECORDING
         {
@@ -200,21 +244,13 @@ impl VoiceManager {
             recording.extend(microphone.samples.try_iter().flatten());
             speech = extract_speech(&recording, microphone.sample_rate)?;
             speech_seconds = speech.len() as f32 / SPEECH_SAMPLE_RATE as f32;
-            report(speech_seconds, true);
+            self.report(id, speech_seconds, true);
         }
-        drop(microphone);
         info!(
             "Recorded {speech_seconds:.1}s of speech in {:.1}s",
             started.elapsed().as_secs_f32()
         );
-
-        check_length(speech_seconds)?;
-        report(speech_seconds, false);
-        let latents = encode_voice(model_dir, &speech).map_err(|e| {
-            error!("Couldn't clone the voice: {e}");
-            "Parrot couldn't create the voice. Try again.".to_string()
-        })?;
-        Ok(Draft { speech, latents })
+        Ok(speech)
     }
 
     fn lock_voices(&self) -> MutexGuard<'_, Vec<Arc<ClonedVoice>>> {
@@ -228,7 +264,7 @@ impl VoiceManager {
 
 /// Ends a recording in progress and forgets it.
 fn discard(recorder: &mut Recorder) {
-    recorder.stop.store(true, Ordering::SeqCst);
+    recorder.is_recording.store(false, Ordering::SeqCst);
     *recorder = Recorder {
         id: recorder.id + 1,
         ..Recorder::default()
@@ -345,16 +381,18 @@ mod tests {
     #[test]
     fn a_discarded_recording_stops_and_is_outdated() {
         let mut recorder = Recorder::default();
-        let stop = Arc::clone(&recorder.stop);
+        let is_recording = Arc::clone(&recorder.is_recording);
+        is_recording.store(true, Ordering::SeqCst);
         recorder.draft = Some(Draft {
             speech: Vec::new(),
             latents: Vec::new(),
         });
         discard(&mut recorder);
-        assert!(stop.load(Ordering::SeqCst));
+        assert!(!is_recording.load(Ordering::SeqCst));
         assert!(recorder.draft.is_none());
         assert_eq!(recorder.id, 1);
-        // The next recording has its own flag.
-        assert!(!recorder.stop.load(Ordering::SeqCst));
+        // The next recording must not start the old one again.
+        recorder.is_recording.store(true, Ordering::SeqCst);
+        assert!(!is_recording.load(Ordering::SeqCst));
     }
 }

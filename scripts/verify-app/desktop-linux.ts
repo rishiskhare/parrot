@@ -229,6 +229,8 @@ export const linux: Desktop = {
     // The first Down arrow highlights the first item. Return chooses it.
     void xdotool("key", ...Array(position).fill("Down"), "Return"),
 
+  closeWindow: () => void xdotool("key", "alt+F4"),
+
   dialog: {
     isOpen: (pid, title) => windowNamed(pid, title) !== undefined,
     confirm(pid, title) {

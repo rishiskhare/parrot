@@ -36,6 +36,8 @@ export interface Desktop {
   /** Chooses an item in the open native menu. The first is 1. */
   chooseMenuItem: (position: number) => void;
 
+  /** Closes the front window with the keyboard. Null where that isn't supported yet. */
+  closeWindow: (() => void) | null;
   /** Native dialogs. Null where that isn't supported yet. */
   dialog: {
     /** Whether a process shows a dialog with this title. */

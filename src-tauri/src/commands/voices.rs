@@ -21,9 +21,9 @@ pub fn start_voice_recording(
         .get_model_info(&model_id)
         .filter(|model| model.is_downloaded && model.supports_voice_cloning)
         .ok_or_else(|| format!("This model can't clone voices: {model_id}"))?;
-    // The microphone would hear it.
-    tts_manager.stop();
     voice_manager.start_recording(model_manager.model_dir(&model));
+    // The microphone would hear speech. No new speech starts while it is on.
+    tts_manager.stop();
     Ok(())
 }
 

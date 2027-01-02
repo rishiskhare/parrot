@@ -953,6 +953,18 @@ export async function confirm(title: string) {
   return reportPage(session, "confirm");
 }
 
+/** Closes the main window, which hides it. Only `restart` shows it again. */
+export async function closeWindow() {
+  const { pid } = currentSession();
+  if (!desktop.closeWindow) {
+    throw new Failure("Closing the window needs Linux so far");
+  }
+  await waitFor("the main window to come to the front", 5, () =>
+    desktop.bringToFront(pid),
+  );
+  desktop.closeWindow();
+}
+
 /** Plays a WAV file into the virtual microphone. Returns while it plays. */
 export async function microphone(path: string) {
   currentSession();

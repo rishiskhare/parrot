@@ -464,6 +464,10 @@ pub fn run() {
                 }
                 api.prevent_close();
                 let _res = window.hide();
+                // The microphone must not stay on without a window that shows it.
+                window
+                    .state::<Arc<VoiceManager>>()
+                    .discard_unfinished_recording();
                 #[cfg(target_os = "macos")]
                 {
                     let res = window

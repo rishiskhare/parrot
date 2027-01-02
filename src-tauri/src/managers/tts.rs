@@ -331,8 +331,16 @@ impl TTSManager {
 
     /// Begins a new TTS request when idle.
     /// If a request is already active, this leaves it alone and returns `None`.
+    /// Also returns `None` during a voice recording, which would hear the speech.
     fn begin_request(&self) -> Option<u64> {
         let request_id = claim_request(&self.generation, &self.active_request)?;
+        // After the claim, so that a recording that starts now stops the request.
+        if self.voice_manager.is_recording() {
+            self.stop_if_request_active(request_id);
+            let message = "Parrot can't read aloud while it records a voice.";
+            let _ = self.app_handle.emit("tts-error", message);
+            return None;
+        }
         self.set_lifecycle_state(TtsLifecycleState::Processing);
         Some(request_id)
     }

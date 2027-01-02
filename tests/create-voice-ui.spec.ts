@@ -214,6 +214,19 @@ test("fits in the smallest window", async ({ page }) => {
   ).toBeLessThanOrEqual(0);
 });
 
+test("a long voice name leaves room for the buttons", async ({ page }) => {
+  await page.setViewportSize({ width: 680, height: 570 });
+  await openGeneral(page, {
+    get_app_settings: {
+      ...defaultSettings,
+      selected_voices: { "pokka-mini": "cloned-1" },
+    },
+    get_voices: [{ ...mine, name: "My voice recorded in the living room 202" }],
+  });
+  await expect(button(page, "Delete voice")).toBeInViewport({ ratio: 1 });
+  await expect(button(page, "Create a voice")).toBeInViewport({ ratio: 1 });
+});
+
 test.describe("the user's own voice", () => {
   const open = (page: Page, confirmed: boolean) =>
     openGeneral(page, {

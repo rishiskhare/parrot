@@ -130,6 +130,8 @@ export const VoiceSelector: React.FC<VoiceSelectorProps> = ({ model }) => {
     >
       <div className="flex items-center space-x-1">
         <Dropdown
+          // A long voice name must not push the buttons out of the window.
+          className="w-[200px]"
           options={dropdownOptions}
           selectedValue={selectedValue}
           onSelect={handleSelectVoice}
