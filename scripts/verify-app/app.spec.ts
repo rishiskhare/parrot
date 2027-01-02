@@ -10,6 +10,7 @@ import {
   control,
   currentSession,
   DATA,
+  finishedPreviews,
   finishedReads,
   historyEntries,
   lastRead,
@@ -25,6 +26,7 @@ import {
   readRestarts,
   restart,
   set,
+  skip,
   state,
   TAURI,
 } from "./control";
@@ -140,6 +142,21 @@ for (const useShortcut of [false, true]) {
   });
 }
 
+test("overlay: skips between sentences", async () => {
+  const sentences = LONG_TEXT.split(/(?<=\.) /);
+  await read(LONG_TEXT);
+  // A paused read stays at the sentence a skip chose.
+  const { overlay } = await control("pause", false);
+  expect(overlay.text, "caption before the skips").toBe(sentences[0]);
+  expect((await skip("next")).overlay.text).toBe(sentences[1]);
+  expect((await skip("next")).overlay.text).toBe(sentences[2]);
+  expect((await skip("previous")).overlay.text).toBe(sentences[1]);
+  expect((await skip("previous")).overlay.text).toBe(sentences[0]);
+  await control("resume", false);
+  const { lastRead } = await state(true);
+  expect(lastRead?.text, "the text in the history").toBe(LONG_TEXT);
+});
+
 /** Chooses an item in an overlay menu during a read, which must then go on. */
 async function changeDuringRead(name: string, item: string) {
   const before = readCount();
@@ -170,6 +187,24 @@ test("overlay: the model menu changes a read", async () => {
   expect(await modelLoaded(currentSession())).toBe("phonon");
   await changeDuringRead("model", "Kokoro-82M");
   expect(await modelLoaded(currentSession())).toBe("kokoro");
+});
+
+test("settings: previews the voice", async () => {
+  const session = currentSession();
+  const entriesBefore = (await historyEntries(session)).length;
+  const previewsBefore = finishedPreviews(session);
+  await open("general");
+  await click("Preview voice");
+  await expect
+    .poll(() => finishedPreviews(session), {
+      message: "the preview finishes",
+      timeout: 30_000,
+    })
+    .toBe(previewsBefore + 1);
+  const { overlay } = await state(false);
+  expect(overlay.visible, "overlay visible after the preview").toBe(false);
+  expect(await historyEntries(session), "history").toHaveLength(entriesBefore);
+  await readToEnd(SHORT_TEXT);
 });
 
 test("settings: the speed changes the audio", async () => {

@@ -1,7 +1,14 @@
 import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
-import { ChevronDown, Pause, Play, X } from "lucide-react";
+import {
+  ChevronDown,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, type ModelInfo } from "@/bindings";
@@ -11,9 +18,15 @@ import "./SpeakingOverlay.css";
 
 type OverlayState = "processing" | "speaking";
 
+interface Caption {
+  text: string;
+  /** Whether the user can skip to a next sentence. */
+  has_next_sentence: boolean;
+}
+
 interface ShowPayload {
   state: OverlayState;
-  text: string | null;
+  caption: Caption | null;
 }
 
 /** The last menu opened, released when the next one opens. */
@@ -57,7 +70,7 @@ export default function SpeakingOverlay() {
   const { t } = useTranslation();
   const [visible, setVisible] = useState(false);
   const [state, setState] = useState<OverlayState>("processing");
-  const [text, setText] = useState("");
+  const [caption, setCaption] = useState<Caption | null>(null);
   const [paused, setPaused] = useState(false);
   const [readSettings, setReadSettings] = useState<ReadSettings | null>(null);
   const latestRefresh = useRef(0);
@@ -78,13 +91,13 @@ export default function SpeakingOverlay() {
         setState(payload.state);
         if (payload.state === "processing") {
           setPaused(false);
-        } else if (payload.text) {
-          setText(payload.text);
+        } else {
+          setCaption(payload.caption);
         }
         setVisible(true);
       }),
       listen("hide-overlay", () => setVisible(false)),
-      listen<string>("overlay-text", ({ payload }) => setText(payload)),
+      listen<Caption>("overlay-caption", ({ payload }) => setCaption(payload)),
       listen<boolean>("tts-pause-state", ({ payload }) => setPaused(payload)),
       // The speed or model can change in the main window during a read.
       listen("settings-changed", () => {
@@ -123,7 +136,7 @@ export default function SpeakingOverlay() {
   return (
     <div className="overlay" data-visible={visible} data-state={state}>
       <p className="overlay-text">
-        {speaking ? text : t("overlay.processing")}
+        {speaking ? caption?.text : t("overlay.processing")}
       </p>
       <div className="controls">
         <img src={parrot} alt="" draggable={false} className="parrot" />
@@ -175,6 +188,16 @@ export default function SpeakingOverlay() {
           <button
             type="button"
             className="control"
+            onClick={() => commands.skipSentence("previous")}
+            disabled={!speaking}
+            title={t("overlay.previousSentence")}
+            aria-label={t("overlay.previousSentence")}
+          >
+            <SkipBack size={16} fill="currentColor" />
+          </button>
+          <button
+            type="button"
+            className="control"
             onClick={togglePause}
             disabled={!speaking}
             title={pauseLabel}
@@ -185,6 +208,16 @@ export default function SpeakingOverlay() {
             ) : (
               <Pause size={16} fill="currentColor" strokeWidth={0} />
             )}
+          </button>
+          <button
+            type="button"
+            className="control"
+            onClick={() => commands.skipSentence("next")}
+            disabled={!speaking || !caption?.has_next_sentence}
+            title={t("overlay.nextSentence")}
+            aria-label={t("overlay.nextSentence")}
+          >
+            <SkipForward size={16} fill="currentColor" />
           </button>
           <button
             type="button"

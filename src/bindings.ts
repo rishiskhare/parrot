@@ -291,6 +291,24 @@ async toggleTtsPause() : Promise<Result<boolean, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async skipSentence(skip: SentenceSkip) : Promise<void> {
+    await TAURI_INVOKE("skip_sentence", { skip });
+},
+/**
+ * Speaks a phrase with the selected voice. Returns when the preview ends. An
+ * error reaches the user as a `tts-error` event, as for a read.
+ */
+async previewVoice() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_voice") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async stopVoicePreview() : Promise<void> {
+    await TAURI_INVOKE("stop_voice_preview");
+},
 async getAvailableOutputDevices() : Promise<Result<AudioDevice[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_available_output_devices") };
@@ -414,6 +432,10 @@ filename: string; size_mb: number; is_downloaded: boolean; is_downloading: boole
 components: ModelComponent[] }
 export type ModelUnloadTimeout = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1" | "sec_5"
 export type OverlayPosition = "none" | "bottom"
+/**
+ * Which sentence to skip to.
+ */
+export type SentenceSkip = "previous" | "next"
 export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
 /**
  * A voice a model can speak with.

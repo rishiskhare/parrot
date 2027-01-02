@@ -56,10 +56,18 @@ const FADE_OUT: Duration = Duration::from_millis(150);
 /// only if no later show or hide was requested in the meantime.
 static OVERLAY_GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// What the overlay shows while Parrot speaks.
+#[derive(Serialize, Clone, PartialEq)]
+pub struct OverlayCaption {
+    pub text: String,
+    /// Whether the user can skip to a next sentence.
+    pub has_next_sentence: bool,
+}
+
 #[derive(Serialize, Clone)]
 struct ShowPayload {
     state: &'static str,
-    text: Option<String>,
+    caption: Option<OverlayCaption>,
 }
 
 #[cfg(target_os = "linux")]
@@ -331,11 +339,11 @@ pub fn show_processing_overlay(app_handle: &AppHandle) {
 }
 
 /// Shows the text being spoken.
-pub fn show_speaking_overlay(app_handle: &AppHandle, text: Option<String>) {
-    show_overlay(app_handle, "speaking", text);
+pub fn show_speaking_overlay(app_handle: &AppHandle, caption: OverlayCaption) {
+    show_overlay(app_handle, "speaking", Some(caption));
 }
 
-fn show_overlay(app_handle: &AppHandle, state: &'static str, text: Option<String>) {
+fn show_overlay(app_handle: &AppHandle, state: &'static str, caption: Option<OverlayCaption>) {
     let generation = OVERLAY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app_handle.clone();
     // Callers run on worker threads, but monitor and window queries go
@@ -358,7 +366,7 @@ fn show_overlay(app_handle: &AppHandle, state: &'static str, text: Option<String
         let _ = window.show();
         #[cfg(target_os = "windows")]
         force_overlay_topmost(&window);
-        let _ = window.emit("show-overlay", ShowPayload { state, text });
+        let _ = window.emit("show-overlay", ShowPayload { state, caption });
     });
 }
 
@@ -388,6 +396,6 @@ pub fn hide_speaking_overlay(app_handle: &AppHandle) {
 }
 
 /// Shows a caption while speaking.
-pub fn show_overlay_caption(app_handle: &AppHandle, caption: &str) {
-    let _ = app_handle.emit_to(OVERLAY_LABEL, "overlay-text", caption);
+pub fn show_overlay_caption(app_handle: &AppHandle, caption: &OverlayCaption) {
+    let _ = app_handle.emit_to(OVERLAY_LABEL, "overlay-caption", caption);
 }

@@ -65,7 +65,7 @@
   gap: 16px;
 }
 
-/* Pause and stop, at the right end of the row. The negative margin cancels
+/* The playback buttons, at the right end of the row. The negative margin cancels
    the stop button's 8px of space around its icon, so the icon lines up with
    the right edge of the text. */
 .playback {

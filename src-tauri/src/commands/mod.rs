@@ -3,6 +3,7 @@ pub mod history;
 pub mod models;
 
 use crate::managers::history::HistoryManager;
+use crate::managers::playback::SentenceSkip;
 use crate::managers::tts::TTSManager;
 use crate::settings::{get_settings, write_settings, AppSettings, LogLevel};
 use crate::utils::cancel_current_operation;
@@ -192,4 +193,34 @@ pub fn toggle_tts_pause(tts_manager: State<'_, Arc<TTSManager>>) -> Result<bool,
     tts_manager
         .toggle_pause()
         .map_err(|e| format!("Failed to toggle TTS pause: {}", e))
+}
+
+#[specta::specta]
+#[tauri::command]
+pub fn skip_sentence(tts_manager: State<'_, Arc<TTSManager>>, skip: SentenceSkip) {
+    tts_manager.skip_sentence(skip);
+}
+
+/// Speaks a phrase with the selected voice. Returns when the preview ends. An
+/// error reaches the user as a `tts-error` event, as for a read.
+#[specta::specta]
+#[tauri::command]
+pub async fn preview_voice(tts_manager: State<'_, Arc<TTSManager>>) -> Result<(), String> {
+    let Some(preview) = tts_manager.preview_voice() else {
+        return Ok(());
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        // A panic is already logged.
+        let _ = preview.join();
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[specta::specta]
+#[tauri::command]
+pub fn stop_voice_preview(tts_manager: State<'_, Arc<TTSManager>>) {
+    if tts_manager.stop_voice_preview() {
+        tts_manager.maybe_unload_immediately("the voice preview");
+    }
 }

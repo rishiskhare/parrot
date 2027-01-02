@@ -4,6 +4,7 @@ import { commands, type Voice } from "@/bindings";
 import { SettingContainer } from "../ui/SettingContainer";
 import { ResetButton } from "../ui/ResetButton";
 import { Dropdown, type DropdownOption } from "../ui/Dropdown";
+import { VoicePreviewButton } from "./VoicePreviewButton";
 import { useSettings } from "../../hooks/useSettings";
 import { languageName } from "../../lib/utils/languageName";
 
@@ -100,6 +101,7 @@ export const VoiceSelector: React.FC<VoiceSelectorProps> = ({ modelId }) => {
           onRefresh={() => setRefreshCount((count) => count + 1)}
           placeholder={t("settings.modelSettings.voice.auto")}
         />
+        <VoicePreviewButton key={selectedValue} disabled={disabled} />
         <ResetButton
           onClick={() => handleSelectVoice("__auto__")}
           disabled={disabled}

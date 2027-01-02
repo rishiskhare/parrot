@@ -70,7 +70,9 @@
       "voice": {
         "title": "Voice",
         "description": "Select which voice to use. Auto follows the language setting.",
-        "auto": "Auto (By Language)"
+        "auto": "Auto (By Language)",
+        "preview": "Preview voice",
+        "stopPreview": "Stop preview"
       }
     },
     "general": {
@@ -248,6 +250,8 @@
     "stop": "Stop",
     "pause": "Pause",
     "resume": "Resume",
+    "previousSentence": "Previous sentence",
+    "nextSentence": "Next sentence",
     "speed": "Speed",
     "model": "Model"
   }

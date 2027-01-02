@@ -29,6 +29,7 @@ Usage: bun scripts/verify-app/control.ts <command>
 
   read <text>                     Select <text> in a window and press the read shortcut
   pause | resume | stop           Click the overlay button. --shortcut presses the keys instead
+  skip previous|next              Click the overlay button that goes to another sentence
   menu speed|model <item>         Choose an item in the overlay's speed or model menu
   state [--wait]                  Show the overlay and the last finished read. --wait waits for the read to end
 
@@ -312,6 +313,10 @@ const readOverlay = (session: Session) =>
 
 const appLog = (session: Session) =>
   readFileSync(join(session.evidence, "app.log"), "utf8");
+
+/** How many voice previews played to their end. */
+export const finishedPreviews = (session: Session) =>
+  appLog(session).split("Voice preview finished").length - 1;
 
 /** How many times a changed setting restarted a read. */
 export const readRestarts = (session: Session) =>
@@ -706,6 +711,23 @@ export async function control(
   return report(session, name);
 }
 
+/** Clicks an overlay button that goes to another sentence, and waits for it. */
+export async function skip(to: "previous" | "next") {
+  const session = currentSession();
+  const before = await readOverlay(session);
+  if (!before.visible || before.status !== "speaking") {
+    throw new Failure(`Can't skip: the overlay doesn't show a sentence`);
+  }
+  const label = to === "next" ? "Next sentence" : "Previous sentence";
+  await overlayWindow(session).click(`button[aria-label="${label}"]`);
+  await waitFor(
+    "another sentence to show in the overlay",
+    5,
+    async () => (await readOverlay(session)).text !== before.text,
+  );
+  return report(session, `skip-${to}`);
+}
+
 export async function state(wait: boolean) {
   const session = currentSession();
   if (wait) {
@@ -933,6 +955,13 @@ const commands: Record<string, () => Promise<object>> = {
   pause: () => control("pause", args.includes("--shortcut")),
   resume: () => control("resume", args.includes("--shortcut")),
   stop: () => control("stop", args.includes("--shortcut")),
+  skip: () => {
+    const [to] = required(1, "skip next");
+    if (to !== "previous" && to !== "next") {
+      throw new Failure("Skip to previous or next. Example: skip next");
+    }
+    return skip(to);
+  },
   state: () => state(args.includes("--wait")),
   cleanup,
 };
