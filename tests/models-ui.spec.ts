@@ -153,6 +153,38 @@ test.describe("Model settings", () => {
       });
   });
 
+  for (const [saved, shown] of [
+    ["auto", "Use System Language"],
+    ["en-GB", "British English"],
+    ["en", "American English"],
+    ["pt-BR", "Portuguese"],
+    ["de", "German"], // The model doesn't speak it.
+  ]) {
+    test(`shows the language "${saved}" saved with another model`, async ({
+      page,
+    }) => {
+      await mockTauri(page, {
+        get_app_settings: { ...defaultSettings, selected_language: saved },
+        get_available_models: [
+          model({
+            id: "kokoro",
+            name: "Kokoro-82M",
+            is_downloaded: true,
+            supported_languages: ["en-US", "en-GB", "pt"],
+          }),
+        ],
+        get_current_model: "kokoro",
+        get_voices: [voice("af_heart", "Heart", "en-US", "Female")],
+      });
+      await page.goto("/");
+      await expect(
+        page
+          .getByRole("group", { name: "Language" })
+          .getByRole("button", { name: shown, exact: true }),
+      ).toBeVisible();
+    });
+  }
+
   test("changes one model's voice and keeps the other's", async ({ page }) => {
     await mockTauri(page, {
       get_app_settings: {
