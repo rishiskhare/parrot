@@ -11,7 +11,8 @@ static gboolean on_map(GtkWidget *window, GdkEvent *event, gpointer data) {
 }
 
 int main(int argc, char **argv) {
-  gtk_init(&argc, &argv);
+  // Without the arguments, because GTK would remove a text such as "--name=x".
+  gtk_init(NULL, NULL);
   GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(window), "Text for Parrot to read");
   gtk_window_set_default_size(GTK_WINDOW(window), 560, 200);
