@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::cell::Cell;
 use std::num::NonZero;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
@@ -63,6 +63,8 @@ pub struct TTSManager {
     active_request: Arc<AtomicU64>,
     lifecycle_state: Arc<AtomicU8>,
     current_read: Arc<Mutex<Option<CurrentRead>>>,
+    /// How many calls are reading the voice list, which needs the loaded model.
+    voice_list_requests: AtomicUsize,
     last_activity: Arc<AtomicU64>,
     shutdown_signal: Arc<AtomicBool>,
     espeak_ng_path: Option<PathBuf>,
@@ -300,6 +302,7 @@ impl TTSManager {
             active_request,
             lifecycle_state,
             current_read: Arc::new(Mutex::new(None)),
+            voice_list_requests: AtomicUsize::new(0),
             last_activity,
             shutdown_signal,
             espeak_ng_path: espeak_paths.0,
@@ -461,7 +464,9 @@ impl TTSManager {
     /// that was playing, so the change is heard at once. A voice preview only
     /// stops.
     pub fn restart_read(&self, apply: impl FnOnce()) {
-        self.stop_voice_preview();
+        if self.stop_voice_preview() {
+            self.maybe_unload_immediately("the voice preview");
+        }
         let rest = {
             let current_read = lock_read(&self.current_read);
             let active_request = self.active_request.load(Ordering::SeqCst);
@@ -521,6 +526,13 @@ impl TTSManager {
     /// Returns the selected model's voices.
     /// Triggers loading when needed and waits for the load cycle to finish.
     pub fn get_available_voices(&self) -> Result<Vec<Voice>> {
+        self.voice_list_requests.fetch_add(1, Ordering::SeqCst);
+        let voices = self.load_voice_list();
+        self.voice_list_requests.fetch_sub(1, Ordering::SeqCst);
+        voices
+    }
+
+    fn load_voice_list(&self) -> Result<Vec<Voice>> {
         if !self.is_model_loaded() {
             self.initiate_model_load();
             self.wait_for_pending_model_load()?;
@@ -561,6 +573,17 @@ impl TTSManager {
         {
             info!("Immediately unloading TTS model after {}", context);
             self.unload_model();
+        }
+    }
+
+    /// Like `maybe_unload_immediately`, for a request that was cancelled before
+    /// its model finished loading, when there was nothing to unload yet. Keeps
+    /// a model that a newer request or the voice list is waiting for.
+    fn unload_after_cancelled_load(&self) {
+        if self.active_request.load(Ordering::SeqCst) == 0
+            && self.voice_list_requests.load(Ordering::SeqCst) == 0
+        {
+            self.maybe_unload_immediately("a cancelled load");
         }
     }
 
@@ -658,6 +681,9 @@ impl TTSManager {
             );
 
             if !request_is_active(&generation, &active_request, request_id) {
+                if let Some(manager) = app_handle.try_state::<Arc<TTSManager>>() {
+                    manager.unload_after_cancelled_load();
+                }
                 return;
             }
 
