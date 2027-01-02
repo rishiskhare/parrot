@@ -473,6 +473,17 @@ pub fn write_settings(app: &AppHandle, settings: AppSettings) {
     let _ = app.emit("settings-changed", ());
 }
 
+/// Writes the settings file now. Otherwise the store writes it shortly after a
+/// change, which is too late during an exit.
+pub fn save_to_disk(app: &AppHandle) {
+    let saved = app
+        .store(SETTINGS_STORE_PATH)
+        .and_then(|store| store.save());
+    if let Err(e) = saved {
+        log::error!("Failed to save the settings: {e}");
+    }
+}
+
 pub fn get_bindings(app: &AppHandle) -> HashMap<String, ShortcutBinding> {
     let settings = get_settings(app);
 

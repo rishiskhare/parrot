@@ -304,23 +304,42 @@ pub fn start_dragging(app_handle: &AppHandle) {
 }
 
 /// Saves where the user dragged the overlay, if it moved. The system reports no
-/// end of a drag, so this runs when the overlay hides.
-fn save_dragged_position(app_handle: &AppHandle, window: &WebviewWindow) {
+/// end of a drag, so this runs when the overlay hides or the app exits. Returns
+/// whether the position was saved.
+fn save_dragged_position(app_handle: &AppHandle, window: &WebviewWindow) -> bool {
     let Some(start) = lock_drag_start().take() else {
-        return;
+        return false;
     };
     // Wayland hides where windows are, so there the position doesn't change.
     let (Ok(position), Ok(Some(monitor))) = (window.outer_position(), window.current_monitor())
     else {
-        return;
+        return false;
     };
     if position == start {
-        return;
+        return false;
     }
     let position = position.to_logical::<f64>(monitor.scale_factor());
     let mut settings = settings::get_settings(app_handle);
     settings.overlay_placement = Some(Area::of(&monitor).placement_of((position.x, position.y)));
     settings::write_settings(app_handle, settings);
+    true
+}
+
+/// Ignores where the user dragged the overlay since it last appeared, so that
+/// hiding it doesn't save that position. A later drag counts again.
+pub fn forget_drag() {
+    lock_drag_start().take();
+}
+
+/// Saves the position if the app exits while the overlay is still showing.
+pub fn save_position_on_exit(app_handle: &AppHandle) {
+    let Some(window) = app_handle.get_webview_window(OVERLAY_LABEL) else {
+        return;
+    };
+    if save_dragged_position(app_handle, &window) {
+        // The store plugin writes its file before this runs.
+        settings::save_to_disk(app_handle);
+    }
 }
 
 fn lock_drag_start() -> MutexGuard<'static, Option<PhysicalPosition<i32>>> {
