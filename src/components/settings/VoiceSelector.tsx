@@ -101,7 +101,11 @@ export const VoiceSelector: React.FC<VoiceSelectorProps> = ({ modelId }) => {
           onRefresh={() => setRefreshCount((count) => count + 1)}
           placeholder={t("settings.modelSettings.voice.auto")}
         />
-        <VoicePreviewButton key={selectedValue} disabled={disabled} />
+        {/* The saved voice, because selectedValue also changes when the list loads. */}
+        <VoicePreviewButton
+          key={selectedVoice ?? "__auto__"}
+          disabled={disabled}
+        />
         <ResetButton
           onClick={() => handleSelectVoice("__auto__")}
           disabled={disabled}

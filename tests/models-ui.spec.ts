@@ -253,6 +253,33 @@ test.describe("Model settings", () => {
       expect((await previewCalls(page)).at(-1)).toBe("stop_voice_preview");
     });
 
+    test("goes on when the voice list loads", async ({ page }) => {
+      await mockTauri(page, {
+        get_available_models: [
+          model({ id: "kokoro", name: "Kokoro-82M", is_downloaded: true }),
+        ],
+        get_current_model: "kokoro",
+        get_app_settings: {
+          ...defaultSettings,
+          selected_voices: { kokoro: "af_heart" },
+        },
+        get_voices: [],
+        preview_voice: { __pending: true },
+      });
+      await page.goto("/");
+      await play(page).click();
+      await expect(stop(page)).toBeVisible();
+      await setResponse(page, "get_voices", [
+        voice("af_heart", "Heart", "en-US", "Female"),
+      ]);
+      await page.getByRole("button", { name: "Auto (By Language)" }).click();
+      await expect(
+        page.getByRole("button", { name: "Heart (American Female)" }),
+      ).toBeVisible();
+      await expect(stop(page)).toBeVisible();
+      expect((await previewCalls(page)).at(-1)).toBe("preview_voice");
+    });
+
     test("stops when the page closes", async ({ page }) => {
       await startPreview(page);
       await page.getByRole("button", { name: "Models", exact: true }).click();
