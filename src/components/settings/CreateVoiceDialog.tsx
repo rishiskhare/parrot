@@ -20,7 +20,8 @@ interface RecordingProgress {
   is_recording: boolean;
 }
 
-type Step = "ready" | "recording" | "processing" | "recorded" | "saving";
+type Step =
+  "ready" | "starting" | "recording" | "processing" | "recorded" | "saving";
 
 interface CreateVoiceDialogProps {
   modelId: string;
@@ -70,7 +71,12 @@ export const CreateVoiceDialog: React.FC<CreateVoiceDialogProps> = ({
       "voice-recording-progress",
       ({ payload }) => {
         setSpeechSeconds(payload.speech_seconds);
-        if (!payload.is_recording) setStep("processing");
+        if (!payload.is_recording) {
+          setStep("processing");
+        } else {
+          // The first report means that the microphone is on.
+          setStep((step) => (step === "starting" ? "recording" : step));
+        }
       },
     );
     return () => {
@@ -82,7 +88,7 @@ export const CreateVoiceDialog: React.FC<CreateVoiceDialogProps> = ({
     const recording = ++latestRecording.current;
     setError(null);
     setSpeechSeconds(0);
-    setStep("recording");
+    setStep("starting");
     let result = await commands.startVoiceRecording(modelId);
     if (result.status === "ok") result = await commands.waitForVoiceRecording();
     if (recording !== latestRecording.current) return;
@@ -102,11 +108,12 @@ export const CreateVoiceDialog: React.FC<CreateVoiceDialogProps> = ({
     setStep("recorded");
   };
 
-  const isBusy = step === "processing" || step === "saving";
+  const isBusy = ["starting", "processing", "saving"].includes(step);
   const isRecorded = step === "recorded" || step === "saving";
 
   const status = {
     ready: t("settings.createVoice.ready"),
+    starting: t("settings.createVoice.starting"),
     recording: t("settings.createVoice.recording"),
     processing: t("settings.createVoice.processing"),
     recorded: t("settings.createVoice.recorded"),

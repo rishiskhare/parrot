@@ -97,6 +97,7 @@
       "speech": "Recorded speech",
       "speechSeconds": "{{seconds}} of {{max}} seconds",
       "ready": "Find a quiet place, and speak as you want the voice to sound.",
+      "starting": "Turning on the microphone…",
       "recording": "Recording. It stops by itself when there is enough speech.",
       "processing": "Creating the voice…",
       "recorded": "Your voice is ready. Play it to hear how it sounds.",

@@ -344,11 +344,17 @@ async function openVoiceDialog() {
   return join(DATA, "audio", newest.file_name);
 }
 
+/** Clicks Record, and waits until the microphone is on. */
+async function startRecording() {
+  await click("Record");
+  await expect.poll(pageText).toContain("Recording. It stops by itself");
+}
+
 test("voices: a closed dialog or window ends the recording", async () => {
   test.skip(!HAS_MICROPHONE, "Only Linux has a virtual microphone");
   const speech = await openVoiceDialog();
   await microphone(speech);
-  await click("Record");
+  await startRecording();
   const playbacksBefore = startedPlaybacks(currentSession());
   await mainWindow(currentSession()).invoke("preview_voice");
   await expect
@@ -369,7 +375,7 @@ test("voices: a closed dialog or window ends the recording", async () => {
   expect(await pageText()).toContain("Find a quiet place");
 
   await set("This is my voice, or I have this person's permission.", "on");
-  await click("Record");
+  await startRecording();
   await closeWindow();
   await expect.poll(pageText).toContain("The recording was stopped.");
   await restart();
@@ -385,19 +391,19 @@ test("voices: records, speaks with and deletes an own voice", async () => {
   };
   const speech = await openVoiceDialog();
 
-  await click("Record");
+  await startRecording();
   await sleep(1000);
   await click("Stop recording");
   await expect.poll(pageText).toContain("Parrot heard no clear speech.");
 
   await microphone(speech);
-  await click("Record");
+  await startRecording();
   await sleep(2000);
   await click("Stop recording");
   await expect.poll(pageText).toContain("Record at least 5.");
 
   // The speech goes on, and the recording ends by itself after enough of it.
-  await click("Record");
+  await startRecording();
   await expect
     .poll(pageText, { timeout: 60_000 })
     .toContain("Your voice is ready.");

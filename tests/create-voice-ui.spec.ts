@@ -89,6 +89,25 @@ test("offers to create a voice only with a model that can", async ({
   await expect(button(page, "Create a voice")).toHaveCount(0);
 });
 
+const progress = (page: Page, speech_seconds: number, is_recording: boolean) =>
+  emitEvent(page, "voice-recording-progress", { speech_seconds, is_recording });
+
+test("says that it records only once the microphone is on", async ({
+  page,
+}) => {
+  await openDialog(page);
+  await allowRecording(page);
+  await button(page, "Record").click();
+  await expect(page.getByText("Turning on the microphone…")).toBeVisible();
+  await expect(button(page, "Record")).toBeDisabled();
+  await expect(button(page, "Stop recording")).toHaveCount(0);
+
+  // The backend reports progress once the microphone is on.
+  await progress(page, 0, true);
+  await expect(page.getByText("Recording. It stops by itself")).toBeVisible();
+  await expect(button(page, "Stop recording")).toBeEnabled();
+});
+
 test("shows how much speech it has recorded", async ({ page }) => {
   await openDialog(page);
 
@@ -100,17 +119,12 @@ test("shows how much speech it has recorded", async ({ page }) => {
     { modelId: "pokka-mini" },
   ]);
 
-  const progress = (speech_seconds: number, is_recording: boolean) =>
-    emitEvent(page, "voice-recording-progress", {
-      speech_seconds,
-      is_recording,
-    });
-  await progress(6.4, true);
+  await progress(page, 6.4, true);
   await expect(page.getByText("6 of 10 seconds")).toBeVisible();
   await button(page, "Stop recording").click();
   await expect.poll(() => argsOf(page, "stop_voice_recording")).toHaveLength(1);
 
-  await progress(7, false);
+  await progress(page, 7, false);
   await expect(page.getByText("Creating the voice…")).toBeVisible();
   await expect(button(page, "Record")).toBeDisabled();
 });
@@ -172,6 +186,7 @@ test("closing the dialog ends the recording", async ({ page }) => {
   await openDialog(page);
   await allowRecording(page);
   await button(page, "Record").click();
+  await progress(page, 0, true);
   await expect(button(page, "Stop recording")).toBeVisible();
   const before = (await argsOf(page, "discard_voice_recording")).length;
 
